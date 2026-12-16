@@ -1,34 +1,32 @@
-# Urban Heat Intelligence & Cooling Solutions (CODE4CLIMATE)
+# Urban Heat Intelligence & Cooling Solutions
 
-A hackathon web prototype that combines neighbourhood/ward heat and surface conditions with ward-level people and exposure parameters to score heat risk, highlight key causes, and simulate cooling interventions.
+A web-based prototype for mapping Urban Heat Island (UHI) hotspots, diagnosing local heat drivers, and simulating cooling interventions for city planners, schools, hospitals, and communities[cite: 3, 5].
 
 ## Problem Statement
-**#1 — Urban Heat Intelligence and Cooling Solutions:** Map neighbourhood heat hotspots, identify their causes, and simulate the benefits of trees, cool roofs, or shade.
+Map neighbourhood heat hotspots, identify their underlying causes (such as dense buildings, road/asphalt exposure, and limited green cover), and simulate "What-If" cooling interventions (**+Tree Cover**, **Cool Roofs**, and **Shade Structures**) with diminishing returns to estimate temperature drops and electricity savings[cite: 2, 3, 4, 5].
 
-## Team
-- **Jerlfrin J G** — Data & Scoring Engine (`wards.json`, hotspot & cooling math)
-- **Gunti Aswini , Tejaswini Chunduri** — UI, Sliders & Demo Flow (`index.html` / app interface)
-
-## How It Works
-1. **Ward Heat + People Profile:** Combines physical heat/surface metrics (baseline temperature, tree cover %, paved/concrete surface %) with ward-level exposure metrics (outdoor/street exposure, vulnerable age/density indicators).
-2. **Continuous Hotspot Score & Cause Breakdown:** Computes a normalized `0–100` Heat Hotspot Score and shows the relative share of key heat drivers for each ward.
-3. **Cooling Intervention Simulator:** Lets users adjust sliders (**+Tree Cover**, **Cool Roofs**, **Street Shade**) with diminishing returns to see simulated temperature drops, updated risk scores, and recommended cooling actions.
-
-## Data Note
-Ward figures use illustrative/sample values anchored around realistic urban ranges for rapid hackathon simulation and scenario testing.
+## Team & Collaboration Workflow
+- **Team:** Jerlfrin J G (Backend, Data & Scoring Engine) and collaborators on UI, Sliders & Map Interface (including Gunti Aswini and Tejaswini Chunduri)[cite: 3].
+- **Branching Model:**
+  - `main`: Verified shared branch holding integrated, tested code and specs.
+  - `backend`: Backend data loading, normalization, scoring/simulation logic (`backend/scoring.py`), FastAPI endpoints (`backend/api.py`), and tests (`backend/test_backend.py`).
+  - `frontend`: Interactive Leaflet.js map, hotspot cause cards, cooling sliders, and comparison UI.
+  - `sdd-specs`: Specification-driven development docs under `spec/`.
+  - `sync-check` (temporary): Integration branch used to merge `backend` and `frontend` and verify compatibility before updating `main`.
 
 ## Project Structure
-- `README.md` — Project overview, setup, and sprint checklist
-- `wards.json` — Sample ward dataset (heat, surface, and people/exposure fields)
-- `index.html` (or `app.py`) — Scoring logic, sliders, and interactive UI
+- `README.md` — Project overview, structure, and local setup guide[cite: 3]
+- `techstack.md` — Project technology stack, tools, and portability guardrails[cite: 10]
+- `requirements.md` — Functional and technical requirements[cite: 4]
+- `datasets.md` — Free weather, map, and geospatial data sources[cite: 2]
+- `topic-analysis.md` — Problem context, target users, and core features[cite: 5]
+- `spec/` — Specification-driven development files (`01-system-overview.md` through `06-frontend-and-acceptance.md`)
+- `backend/` — FastAPI app (`api.py`), scoring and simulation engine (`scoring.py`), data fetch helper (`fetch_data.py`), dataset viewer (`view_dataset.py`), tests (`test_backend.py`), and baseline data (`data/pilot_zone.json`)
 
 ## How to Run Locally
-- **HTML / CSS / JS:** Open `index.html` in a browser, or run VS Code **Live Server**.
-- **Python / Streamlit (if chosen):** Install dependencies (`pip install streamlit`) and run `streamlit run app.py`.
 
-## Hackathon Sprint Checklist (7–10 Hours)
-- [ ] Create `wards.json` with 6–8 wards
-- [ ] Implement continuous hotspot score and cause driver weights
-- [ ] Wire up cooling sliders and live temperature/score recalculation
-- [ ] Add ward cards/sorting and clear cause-to-solution recommendations
-- [ ] Test edge cases and rehearse a 2-minute demo
+### Backend (FastAPI + Uvicorn)
+1. Create and activate a virtual environment (`.venv`) and install dependencies (including `fastapi`, `uvicorn`, `pandas`, `requests`, and test/HTTP client packages such as `httpx`/`pytest`)[cite: 4, 10].
+2. Start the API server from the repository root:
+   ```bash
+   uvicorn backend.api:app --reload
