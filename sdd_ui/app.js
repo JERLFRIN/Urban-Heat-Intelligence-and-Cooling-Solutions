@@ -79,7 +79,6 @@ const els = {
   causeBuilding: document.getElementById("causeBuilding"),
   causeRoad: document.getElementById("causeRoad"),
   causeGreen: document.getElementById("causeGreen"),
-  actionList: document.getElementById("actionList"),
   treeSlider: document.getElementById("treeSlider"),
   roofSlider: document.getElementById("roofSlider"),
   shadeSlider: document.getElementById("shadeSlider"),
@@ -190,12 +189,6 @@ function renderZoneDetails(zone) {
   els.causeBuilding.textContent = `${zone.cause_breakdown.building_mass_pct}%`;
   els.causeRoad.textContent = `${zone.cause_breakdown.road_asphalt_pct}%`;
   els.causeGreen.textContent = `${zone.cause_breakdown.green_deficit_pct}%`;
-  els.actionList.innerHTML = "";
-  (zone.recommended_actions || []).forEach((act) => {
-    const li = document.createElement("li");
-    li.textContent = act;
-    els.actionList.appendChild(li);
-  });
   renderDriverBreakdown(zone);
 }
 

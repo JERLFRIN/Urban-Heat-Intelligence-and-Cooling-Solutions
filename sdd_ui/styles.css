@@ -181,8 +181,7 @@ select {
   color: #627d98;
 }
 
-.cause-list,
-.action-list {
+.cause-list {
   margin: 6px 0 0;
   padding-left: 18px;
 }
