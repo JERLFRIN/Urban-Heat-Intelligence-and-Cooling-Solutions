@@ -1,6 +1,4 @@
-"""Local data loading, urban heat scoring, and cooling scenario calculations."""
-
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import math
@@ -8,278 +6,249 @@ import re
 from pathlib import Path
 from typing import Any
 
-
-DEFAULT_DATA_PATH = Path(__file__).resolve().parent / "data" / "pilot_zone.json"
-
-_WEATHER_DEFAULTS = {
-    "temperature_c": 30.0,
-    "relative_humidity_pct": 55.0,
-    "shortwave_radiation_wm2": 500.0,
-    "wind_speed_kmh": 10.0,
-}
-_FEATURE_DEFAULTS = {
-    "buildings": 0,
-    "roads": 0,
-    "green_spaces": 0,
-    "schools_hospitals": 0,
-}
+DEFAULT_PILOT_ZONE_PATH = Path(__file__).resolve().parent / "data" / "pilot_zone.json"
 
 
-def _number(value: Any, default: float) -> float:
-    """Return a finite float, using the supplied default for invalid values."""
-    try:
-        result = float(value)
-    except (TypeError, ValueError, OverflowError):
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+    if value is None or isinstance(value, bool):
         return default
-    return result if math.isfinite(result) else default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    if math.isnan(num) or math.isinf(num):
+        return default
+    return num
 
 
-def _integer(value: Any, default: int = 0) -> int:
-    """Return a safely converted integer."""
-    return int(_number(value, float(default)))
+def _to_non_neg_int(value: Any, default: int = 0) -> int:
+    num = _to_float(value, float(default))
+    if num < 0:
+        return 0
+    return int(round(num))
 
 
-def _slug(value: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
-    return slug or "zone"
+def _slugify(text: str, fallback: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (text or "").strip().lower()).strip("-")
+    return slug or fallback
 
 
-def _normalize_zone(raw: dict[str, Any], index: int, used_ids: set[str]) -> dict[str, Any]:
-    name = str(raw.get("zone_name") or "Pilot Ward Zone 1")
-    bbox_raw = raw.get("bbox")
-    bbox_raw = bbox_raw if isinstance(bbox_raw, dict) else {}
+def _extract_raw_records(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, dict):
+        if isinstance(payload.get("zones"), list):
+            return [item for item in payload["zones"] if isinstance(item, dict)]
+        return [payload]
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    return []
+
+
+def normalize_zone(raw: dict[str, Any], index: int = 0, used_ids: set[str] | None = None) -> dict[str, Any]:
+    zone_name = str(raw.get("zone_name") or f"Zone {index + 1}").strip()
+    base_slug = _slugify(zone_name, f"zone-{index + 1}")
+
+    zone_id = base_slug
+    if used_ids is not None:
+        counter = 2
+        while zone_id in used_ids:
+            zone_id = f"{base_slug}-{counter}"
+            counter += 1
+        used_ids.add(zone_id)
+
+    raw_bbox = raw.get("bbox") if isinstance(raw.get("bbox"), dict) else {}
+    south = _to_float(raw_bbox.get("south"), 12.86)
+    west = _to_float(raw_bbox.get("west"), 77.43)
+    north = _to_float(raw_bbox.get("north"), south + 0.015)
+    east = _to_float(raw_bbox.get("east"), west + 0.015)
+
     bbox = {
-        "south": _number(bbox_raw.get("south"), 0.0),
-        "west": _number(bbox_raw.get("west"), 0.0),
-        "north": _number(bbox_raw.get("north"), 0.0),
-        "east": _number(bbox_raw.get("east"), 0.0),
+        "south": round(south, 6),
+        "west": round(west, 6),
+        "north": round(north, 6),
+        "east": round(east, 6),
+    }
+    center = {
+        "lat": round((south + north) / 2.0, 6),
+        "lon": round((west + east) / 2.0, 6),
     }
 
-    weather_raw = raw.get("baseline_weather")
-    if not isinstance(weather_raw, dict):
-        weather_raw = raw.get("weather")
-    weather_raw = weather_raw if isinstance(weather_raw, dict) else {}
-    weather_aliases = {
-        "temperature_c": ("temperature_c", "temperature_2m"),
-        "relative_humidity_pct": ("relative_humidity_pct", "relative_humidity_2m"),
-        "shortwave_radiation_wm2": ("shortwave_radiation_wm2", "shortwave_radiation"),
-        "wind_speed_kmh": ("wind_speed_kmh", "wind_speed_10m"),
-    }
-    weather: dict[str, float] = {}
-    for key, aliases in weather_aliases.items():
-        value = next((weather_raw[alias] for alias in aliases if alias in weather_raw), _WEATHER_DEFAULTS[key])
-        weather[key] = _number(value, _WEATHER_DEFAULTS[key])
-
-    features_raw = raw.get("urban_features")
-    if not isinstance(features_raw, dict):
-        features_raw = raw.get("osm_features")
-    features_raw = features_raw if isinstance(features_raw, dict) else {}
-    features = {
-        key: max(0, _integer(features_raw.get(key, default), default))
-        for key, default in _FEATURE_DEFAULTS.items()
+    raw_weather = raw.get("baseline_weather") if isinstance(raw.get("baseline_weather"), dict) else {}
+    baseline_weather = {
+        "temperature_c": round(_clamp(_to_float(raw_weather.get("temperature_c"), 32.0), -20.0, 60.0), 2),
+        "relative_humidity_pct": round(_clamp(_to_float(raw_weather.get("relative_humidity_pct"), 55.0), 0.0, 100.0), 1),
+        "shortwave_radiation_wm2": round(_clamp(_to_float(raw_weather.get("shortwave_radiation_wm2"), 650.0), 0.0, 1500.0), 1),
+        "wind_speed_kmh": round(_clamp(_to_float(raw_weather.get("wind_speed_kmh"), 10.0), 0.0, 120.0), 1),
     }
 
-    requested_id = str(raw.get("zone_id") or (_slug(name) if raw.get("zone_name") else f"zone-{index}"))
-    base_id = _slug(requested_id)
-    zone_id = base_id
-    suffix = 2
-    while zone_id in used_ids:
-        zone_id = f"{base_id}-{suffix}"
-        suffix += 1
-    used_ids.add(zone_id)
+    raw_features = raw.get("urban_features") if isinstance(raw.get("urban_features"), dict) else {}
+    urban_features = {
+        "buildings": _to_non_neg_int(raw_features.get("buildings"), 0),
+        "roads": _to_non_neg_int(raw_features.get("roads"), 0),
+        "green_spaces": _to_non_neg_int(raw_features.get("green_spaces"), 0),
+        "schools_hospitals": _to_non_neg_int(raw_features.get("schools_hospitals"), 0),
+    }
 
-    sources = raw.get("data_sources")
-    return {
+    normalized: dict[str, Any] = {
         "zone_id": zone_id,
-        "zone_name": name,
+        "zone_name": zone_name,
         "bbox": bbox,
-        "center": {
-            "lat": (bbox["south"] + bbox["north"]) / 2.0,
-            "lon": (bbox["west"] + bbox["east"]) / 2.0,
-        },
-        "baseline_weather": weather,
-        "urban_features": features,
-        "data_sources": sources if isinstance(sources, dict) else {},
+        "center": center,
+        "baseline_weather": baseline_weather,
+        "urban_features": urban_features,
     }
+    if isinstance(raw.get("data_sources"), dict):
+        normalized["data_sources"] = raw["data_sources"]
+    return normalized
 
 
-def load_zones(data_path: str | Path = DEFAULT_DATA_PATH) -> list[dict[str, Any]]:
-    """Load and normalize one or more zones from a local JSON file."""
-    path = Path(data_path)
-    with path.open("r", encoding="utf-8-sig") as file:
-        payload = json.load(file)
+def load_zones(data_path: Path | str | None = None) -> list[dict[str, Any]]:
+    path = Path(data_path) if data_path is not None else DEFAULT_PILOT_ZONE_PATH
+    with path.open("r", encoding="utf-8-sig") as handle:
+        payload = json.load(handle)
 
-    if isinstance(payload, dict) and isinstance(payload.get("zones"), list):
-        raw_zones = payload["zones"]
-    elif isinstance(payload, list):
-        raw_zones = payload
-    elif isinstance(payload, dict):
-        raw_zones = [payload]
-    else:
-        raise ValueError("Zone data must be a zone object, a list, or an object containing a zones list")
-
-    zones: list[dict[str, Any]] = []
+    records = _extract_raw_records(payload)
     used_ids: set[str] = set()
-    for index, raw in enumerate(raw_zones, start=1):
-        if not isinstance(raw, dict):
-            raise ValueError(f"Zone entry {index} must be an object")
-        zones.append(_normalize_zone(raw, index, used_ids))
-    return zones
+    return [normalize_zone(rec, idx, used_ids) for idx, rec in enumerate(records)]
 
 
-def get_zone_by_id(
-    zone_id: str | None = None, data_path: str | Path = DEFAULT_DATA_PATH
-) -> dict[str, Any]:
-    """Find a zone by ID or name, defaulting to the first loaded zone."""
-    zones = load_zones(data_path)
-    if not zones:
-        raise KeyError("No zones are available")
-    if zone_id is None or not zone_id.strip():
-        return zones[0]
-    requested = zone_id.casefold()
-    for zone in zones:
-        if requested in (zone["zone_id"].casefold(), zone["zone_name"].casefold()):
-            return zone
-    raise KeyError(f"Zone not found: {zone_id}")
-
-
-def _cause_shares(buildings: int, roads: int, green_spaces: int, solar: float) -> dict[str, float]:
-    building_weight = float(buildings)
-    road_weight = roads * (0.65 + 0.55 * min(solar / 800.0, 1.5))
-    built_total = buildings + roads
-    green_deficit = max(0.0, built_total - green_spaces * 20.0)
-    weights = [building_weight, road_weight, green_deficit]
-    total = sum(weights)
+def _normalize_shares_to_100(raw_weights: dict[str, float]) -> dict[str, float]:
+    total = sum(max(0.0, v) for v in raw_weights.values())
     if total <= 0.0:
-        shares = [100.0 / 3.0] * 3
-    else:
-        shares = [weight * 100.0 / total for weight in weights]
-    rounded = [round(share, 1) for share in shares]
-    largest_index = max(range(3), key=lambda position: shares[position])
-    rounded[largest_index] = round(rounded[largest_index] + 100.0 - sum(rounded), 1)
-    return {
-        "building_mass_pct": rounded[0],
-        "road_asphalt_pct": rounded[1],
-        "green_deficit_pct": rounded[2],
-    }
+        return {
+            "building_mass_pct": 33.4,
+            "road_asphalt_pct": 33.3,
+            "green_deficit_pct": 33.3,
+        }
+
+    exact = {k: (max(0.0, v) / total) * 100.0 for k, v in raw_weights.items()}
+    rounded = {k: round(v, 1) for k, v in exact.items()}
+    diff = round(100.0 - sum(rounded.values()), 1)
+
+    if abs(diff) > 0.0:
+        largest_key = max(rounded.keys(), key=lambda key: rounded[key])
+        rounded[largest_key] = round(max(0.0, rounded[largest_key] + diff), 1)
+
+    return rounded
+
+
+def _risk_tier(score: float) -> str:
+    if score >= 75.0:
+        return "Critical"
+    if score >= 55.0:
+        return "High"
+    if score >= 30.0:
+        return "Moderate"
+    return "Low"
 
 
 def score_zone(zone: dict[str, Any]) -> dict[str, Any]:
-    """Calculate explainable hotspot, uplift, driver shares, and recommendations."""
-    weather = zone.get("baseline_weather")
-    features = zone.get("urban_features")
-    weather = weather if isinstance(weather, dict) else {}
-    features = features if isinstance(features, dict) else {}
+    norm = zone if "zone_id" in zone and "center" in zone else normalize_zone(zone)
+    weather = norm["baseline_weather"]
+    features = norm["urban_features"]
 
-    buildings = max(0, _integer(features.get("buildings", 0)))
-    roads = max(0, _integer(features.get("roads", 0)))
-    green_spaces = max(0, _integer(features.get("green_spaces", 0)))
-    schools_hospitals = max(0, _integer(features.get("schools_hospitals", 0)))
-    base_temp = _number(weather.get("temperature_c"), _WEATHER_DEFAULTS["temperature_c"])
-    solar = max(0.0, _number(weather.get("shortwave_radiation_wm2"), _WEATHER_DEFAULTS["shortwave_radiation_wm2"]))
-    wind = max(0.0, _number(weather.get("wind_speed_kmh"), _WEATHER_DEFAULTS["wind_speed_kmh"]))
-    humidity = min(
-        100.0,
-        max(0.0, _number(weather.get("relative_humidity_pct"), _WEATHER_DEFAULTS["relative_humidity_pct"])),
-    )
+    baseline_temp = float(weather["temperature_c"])
+    humidity = float(weather["relative_humidity_pct"])
+    radiation = float(weather["shortwave_radiation_wm2"])
+    wind = float(weather["wind_speed_kmh"])
 
-    cause_breakdown = _cause_shares(buildings, roads, green_spaces, solar)
+    buildings = float(features["buildings"])
+    roads = float(features["roads"])
+    greens = float(features["green_spaces"])
+    sensitive = int(features["schools_hospitals"])
+
     built_total = buildings + roads
-    built_intensity = 1.0 - math.exp(-built_total / 450.0)
-    green_attenuation = math.exp(-green_spaces / max(20.0, built_total * 0.08 + 20.0))
-    solar_factor = 0.75 + 0.25 * min(solar / 800.0, 1.5)
-    wind_factor = 1.0 / (1.0 + wind / 70.0)
-    uhi_uplift_c = max(
-        0.0,
-        min(5.5, (0.35 + 4.7 * built_intensity * green_attenuation) * solar_factor * wind_factor),
-    )
-    current_temp_c = round(base_temp + uhi_uplift_c, 2)
+    green_ratio = greens / max(1.0, built_total)
+    green_deficit_factor = _clamp(1.0 - min(1.0, green_ratio * 12.0), 0.1, 1.0)
 
-    built_green_ratio = built_total / max(1.0, built_total + green_spaces * 20.0)
-    temperature_severity = min(1.0, max(0.0, (base_temp - 18.0) / 22.0))
-    uplift_severity = min(1.0, uhi_uplift_c / 5.5)
-    vulnerability = min(1.0, schools_hospitals / 20.0)
+    solar_factor = _clamp(radiation / 900.0, 0.15, 1.35)
+    wind_relief = _clamp(1.0 - (wind / 45.0), 0.55, 1.0)
+
+    building_driver = (buildings / max(1.0, built_total + 10.0)) * 2.2
+    road_driver = (roads / max(1.0, built_total + 10.0)) * 1.4 * solar_factor
+    green_driver = green_deficit_factor * 1.6
+
+    raw_uplift = (building_driver + road_driver + green_driver) * wind_relief
+    uhi_uplift_c = round(_clamp(raw_uplift, 0.0, 8.0), 2)
+    current_temp_c = round(baseline_temp + uhi_uplift_c, 2)
+
+    cause_breakdown = _normalize_shares_to_100(
+        {
+            "building_mass_pct": building_driver + (buildings * 0.05),
+            "road_asphalt_pct": road_driver + (roads * 0.04),
+            "green_deficit_pct": green_driver * 1.4,
+        }
+    )
+
+    cause_labels = {
+        "building_mass_pct": "Building Mass & Heat Retention",
+        "road_asphalt_pct": "Road Network & Solar Trapping",
+        "green_deficit_pct": "Green-Space Deficit",
+    }
+    top_key = max(cause_breakdown.keys(), key=lambda k: cause_breakdown[k])
+    primary_cause = cause_labels[top_key]
+
+    temp_component = _clamp((current_temp_c - 24.0) * 2.2, 0.0, 35.0)
+    uplift_component = _clamp(uhi_uplift_c * 6.5, 0.0, 28.0)
+    surface_component = _clamp((cause_breakdown["green_deficit_pct"] * 0.22) + (built_total / 25.0), 0.0, 24.0)
+    sensitive_component = _clamp(sensitive * 2.5, 0.0, 13.0)
+    humidity_adjustment = 2.0 if (current_temp_c >= 32.0 and humidity >= 65.0) else 0.0
+
     hotspot_score = round(
-        min(
+        _clamp(
+            temp_component + uplift_component + surface_component + sensitive_component + humidity_adjustment,
+            0.0,
             100.0,
-            max(
-                0.0,
-                35.0 * temperature_severity
-                + 35.0 * uplift_severity
-                + 25.0 * built_green_ratio
-                + 5.0 * vulnerability,
-            ),
         ),
         1,
     )
-    if hotspot_score < 25.0:
-        risk_level = "Low"
-    elif hotspot_score < 50.0:
-        risk_level = "Moderate"
-    elif hotspot_score < 75.0:
-        risk_level = "High"
-    else:
-        risk_level = "Critical"
+    risk_level = _risk_tier(hotspot_score)
 
-    cause_labels = {
-        "building_mass_pct": "Building Density",
-        "road_asphalt_pct": "Road & Asphalt Network",
-        "green_deficit_pct": "Green Space Deficit",
-    }
-    primary_key = max(cause_breakdown, key=cause_breakdown.get)
-    primary_cause = cause_labels[primary_key]
-    recommendation_map = {
-        "building_mass_pct": [
-            "Expand tree canopy around dense building blocks.",
-            "Prioritize reflective cool-roof treatments on large buildings.",
-        ],
-        "road_asphalt_pct": [
-            "Add shade trees and structures along high-traffic roads.",
-            "Use cooler, reflective materials when resurfacing streets.",
-        ],
-        "green_deficit_pct": [
-            "Add connected tree planting and pocket green spaces.",
-            "Protect existing parks and increase shaded public areas.",
-        ],
-    }
-    recommended_actions = recommendation_map[primary_key]
-    if schools_hospitals:
-        recommended_actions.append(
-            f"Prioritize shade and heat-safety measures near {schools_hospitals} schools or hospitals."
-        )
-    else:
-        recommended_actions.append("Target the hottest public routes with shade and heat-safety measures.")
+    actions: list[str] = []
+    if cause_breakdown["green_deficit_pct"] >= 35.0:
+        actions.append("Expand street tree canopy and pocket parks to offset low green-space coverage.")
+    if cause_breakdown["building_mass_pct"] >= 30.0:
+        actions.append("Promote cool/reflective roof coatings on dense commercial and residential buildings.")
+    if cause_breakdown["road_asphalt_pct"] >= 25.0:
+        actions.append("Install shaded pedestrian corridors and bus-stop shelters along high-traffic roads.")
+    if sensitive > 0:
+        actions.append(f"Prioritize cooling interventions around {sensitive} nearby school/hospital site(s).")
+    if not actions:
+        actions.append("Maintain existing green cover and monitor peak afternoon heat conditions.")
 
-    zone_id = str(zone.get("zone_id") or "zone-1")
-    zone_name = str(zone.get("zone_name") or "Pilot Ward Zone 1")
     summary = (
-        f"{zone_name} is estimated at {current_temp_c:.2f}°C, "
-        f"{uhi_uplift_c:.2f}°C above the {base_temp:.2f}°C baseline, with a "
-        f"{hotspot_score:.1f}/100 hotspot score; the leading driver is {primary_cause.lower()}."
+        f"{norm['zone_name']} has a hotspot score of {hotspot_score}/100 ({risk_level}) with an estimated "
+        f"+{uhi_uplift_c}°C UHI uplift ({current_temp_c}°C local vs. {baseline_temp}°C baseline), "
+        f"led by {primary_cause.lower()}."
     )
-    return {
-        "zone_id": zone_id,
-        "zone_name": zone_name,
-        "baseline_temp_c": round(base_temp, 2),
-        "current_temp_c": current_temp_c,
-        "uhi_uplift_c": round(uhi_uplift_c, 2),
-        "hotspot_score": hotspot_score,
-        "risk_level": risk_level,
-        "cause_breakdown": cause_breakdown,
-        "sensitive_sites": {"schools_hospitals": schools_hospitals},
-        "primary_cause": primary_cause,
-        "recommended_actions": recommended_actions,
-        "summary": summary,
-    }
+
+    scored = dict(norm)
+    scored.update(
+        {
+            "baseline_temp_c": baseline_temp,
+            "uhi_uplift_c": uhi_uplift_c,
+            "current_temp_c": current_temp_c,
+            "hotspot_score": hotspot_score,
+            "risk_level": risk_level,
+            "cause_breakdown": cause_breakdown,
+            "primary_cause": primary_cause,
+            "sensitive_sites": {"schools_hospitals": sensitive},
+            "recommended_actions": actions[:3],
+            "summary": summary,
+        }
+    )
+    return scored
 
 
-def _saturating_cooling(percent: float, maximum: float, solar_multiplier: float = 1.0) -> float:
-    """Return a bounded diminishing-returns response for a 0–100 slider."""
-    if percent <= 0.0:
+def _saturating_gain(pct: float, max_gain: float, k: float = 0.028) -> float:
+    if pct <= 0.0:
         return 0.0
-    steepness = 2.5
-    fraction = (1.0 - math.exp(-steepness * percent / 100.0)) / (1.0 - math.exp(-steepness))
-    return maximum * solar_multiplier * fraction
+    raw = 1.0 - math.exp(-k * pct)
+    norm_factor = 1.0 - math.exp(-k * 100.0)
+    return max_gain * (raw / norm_factor)
 
 
 def simulate_cooling(
@@ -288,83 +257,122 @@ def simulate_cooling(
     cool_roof_pct: float = 0.0,
     shade_pct: float = 0.0,
 ) -> dict[str, Any]:
-    """Simulate bounded temperature, hotspot, and electricity-saving impacts."""
-    trees = min(100.0, max(0.0, _number(tree_pct, 0.0)))
-    cool_roofs = min(100.0, max(0.0, _number(cool_roof_pct, 0.0)))
-    shade = min(100.0, max(0.0, _number(shade_pct, 0.0)))
-    baseline_score = score_zone(zone)
-    baseline_temp_c = baseline_score["baseline_temp_c"]
-    current_temp_c = baseline_score["current_temp_c"]
-    baseline_hotspot_score = baseline_score["hotspot_score"]
-    weather = zone.get("baseline_weather")
-    weather = weather if isinstance(weather, dict) else {}
-    solar = max(0.0, _number(weather.get("shortwave_radiation_wm2"), _WEATHER_DEFAULTS["shortwave_radiation_wm2"]))
-    solar_multiplier = 0.9 + 0.2 * min(solar / 800.0, 1.5)
+    scored = score_zone(zone)
 
-    trees_c = _saturating_cooling(trees, 1.6)
-    cool_roofs_c = _saturating_cooling(cool_roofs, 1.3, solar_multiplier)
-    shade_c = _saturating_cooling(shade, 0.9, solar_multiplier)
+    t_pct = round(_clamp(_to_float(tree_pct, 0.0), 0.0, 100.0), 2)
+    r_pct = round(_clamp(_to_float(cool_roof_pct, 0.0), 0.0, 100.0), 2)
+    s_pct = round(_clamp(_to_float(shade_pct, 0.0), 0.0, 100.0), 2)
+
+    baseline_temp_c = float(scored["baseline_temp_c"])
+    current_temp_c = float(scored["current_temp_c"])
+    baseline_score = float(scored["hotspot_score"])
+
+    if t_pct == 0.0 and r_pct == 0.0 and s_pct == 0.0:
+        return {
+            "zone_id": scored["zone_id"],
+            "zone_name": scored["zone_name"],
+            "interventions": {
+                "tree_pct": 0.0,
+                "cool_roof_pct": 0.0,
+                "shade_pct": 0.0,
+            },
+            "baseline_temp_c": baseline_temp_c,
+            "current_temp_c": current_temp_c,
+            "simulated_temp_c": current_temp_c,
+            "temp_drop_c": 0.0,
+            "baseline_hotspot_score": baseline_score,
+            "simulated_hotspot_score": baseline_score,
+            "score_reduction": 0.0,
+            "estimated_electricity_savings_pct": 0.0,
+            "breakdown_by_intervention": {
+                "trees_c": 0.0,
+                "cool_roofs_c": 0.0,
+                "shade_c": 0.0,
+            },
+            "before_after": {
+                "before": {"temp_c": current_temp_c, "hotspot_score": baseline_score},
+                "after": {"temp_c": current_temp_c, "hotspot_score": baseline_score},
+            },
+        }
+
+    trees_c = _saturating_gain(t_pct, max_gain=1.35)
+    cool_roofs_c = _saturating_gain(r_pct, max_gain=1.10)
+    shade_c = _saturating_gain(s_pct, max_gain=0.85)
+
+    max_possible_drop = max(0.0, current_temp_c - (baseline_temp_c - 0.5))
     raw_drop = trees_c + cool_roofs_c + shade_c
-    maximum_drop = max(0.0, current_temp_c - baseline_temp_c + 0.5)
-    temp_drop_c = min(raw_drop, maximum_drop)
-    simulated_temp_c = round(current_temp_c - temp_drop_c, 2)
-    temp_drop_c = round(current_temp_c - simulated_temp_c, 2)
+    temp_drop_c = round(_clamp(raw_drop, 0.0, max_possible_drop), 2)
 
-    coverage = 1.0 - (1.0 - trees / 100.0) * (1.0 - cool_roofs / 100.0) * (1.0 - shade / 100.0)
-    if temp_drop_c <= 0.0 or coverage <= 0.0:
-        simulated_hotspot_score = baseline_hotspot_score
-        savings_pct = 0.0
-    else:
-        score_fraction = min(
-            0.75,
-            0.32 * temp_drop_c / max(1.0, current_temp_c - baseline_temp_c) + 0.18 * coverage,
-        )
-        simulated_hotspot_score = round(
-            max(0.0, min(baseline_hotspot_score, baseline_hotspot_score * (1.0 - score_fraction))),
-            1,
-        )
-        savings_pct = min(
-            45.0,
-            0.22 * _saturating_cooling(cool_roofs, 100.0)
-            + 0.13 * _saturating_cooling(trees, 100.0)
-            + 0.10 * _saturating_cooling(shade, 100.0),
-        )
-    savings_pct = round(savings_pct, 1)
-    score_reduction = round(max(0.0, baseline_hotspot_score - simulated_hotspot_score), 1)
+    if raw_drop > 0.0 and temp_drop_c < raw_drop:
+        scale = temp_drop_c / raw_drop
+        trees_c *= scale
+        cool_roofs_c *= scale
+        shade_c *= scale
+
+    simulated_temp_c = round(current_temp_c - temp_drop_c, 2)
+
+    score_drop = _clamp(temp_drop_c * 7.5 + (r_pct * 0.05) + (t_pct * 0.04), 0.0, baseline_score)
+    simulated_hotspot_score = round(_clamp(baseline_score - score_drop, 0.0, 100.0), 1)
+    score_reduction = round(max(0.0, baseline_score - simulated_hotspot_score), 1)
+
+    roof_savings = _saturating_gain(r_pct, max_gain=22.0, k=0.025)
+    tree_savings = _saturating_gain(t_pct, max_gain=13.0, k=0.025)
+    shade_savings = _saturating_gain(s_pct, max_gain=10.0, k=0.025)
+    electricity_savings_pct = round(
+        _clamp(roof_savings + tree_savings + shade_savings, 0.0, 45.0),
+        1,
+    )
+
+    breakdown_by_intervention = {
+        "trees_c": round(trees_c, 2),
+        "cool_roofs_c": round(cool_roofs_c, 2),
+        "shade_c": round(shade_c, 2),
+    }
 
     return {
-        "zone_id": str(zone.get("zone_id") or "zone-1"),
-        "zone_name": str(zone.get("zone_name") or "Pilot Ward Zone 1"),
+        "zone_id": scored["zone_id"],
+        "zone_name": scored["zone_name"],
         "interventions": {
-            "tree_pct": trees,
-            "cool_roof_pct": cool_roofs,
-            "shade_pct": shade,
+            "tree_pct": t_pct,
+            "cool_roof_pct": r_pct,
+            "shade_pct": s_pct,
         },
         "baseline_temp_c": baseline_temp_c,
         "current_temp_c": current_temp_c,
         "simulated_temp_c": simulated_temp_c,
         "temp_drop_c": temp_drop_c,
-        "baseline_hotspot_score": baseline_hotspot_score,
+        "baseline_hotspot_score": baseline_score,
         "simulated_hotspot_score": simulated_hotspot_score,
         "score_reduction": score_reduction,
-        "estimated_electricity_savings_pct": savings_pct,
-        "breakdown_by_intervention": {
-            "trees_c": round(trees_c, 2),
-            "cool_roofs_c": round(cool_roofs_c, 2),
-            "shade_c": round(shade_c, 2),
-        },
+        "estimated_electricity_savings_pct": electricity_savings_pct,
+        "breakdown_by_intervention": breakdown_by_intervention,
         "before_after": {
-            "before": {"temp_c": current_temp_c, "hotspot_score": baseline_hotspot_score},
-            "after": {
-                "temp_c": simulated_temp_c,
-                "hotspot_score": simulated_hotspot_score,
-                "temp_drop_c": temp_drop_c,
-                "electricity_savings_pct": savings_pct,
-            },
+            "before": {"temp_c": current_temp_c, "hotspot_score": baseline_score},
+            "after": {"temp_c": simulated_temp_c, "hotspot_score": simulated_hotspot_score},
         },
     }
 
 
-if __name__ == "__main__":
-    for loaded_zone in load_zones():
-        print(json.dumps({**loaded_zone, **score_zone(loaded_zone)}, indent=2))
+def compare_scenarios(zone: dict[str, Any], scenarios: list[dict[str, Any]]) -> dict[str, Any]:
+    scored = score_zone(zone)
+    results = [
+        simulate_cooling(
+            scored,
+            tree_pct=item.get("tree_pct", 0.0),
+            cool_roof_pct=item.get("cool_roof_pct", 0.0),
+            shade_pct=item.get("shade_pct", 0.0),
+        )
+        for item in scenarios
+    ]
+    return {
+        "zone_id": scored["zone_id"],
+        "zone_name": scored["zone_name"],
+        "baseline": {
+            "baseline_temp_c": scored["baseline_temp_c"],
+            "current_temp_c": scored["current_temp_c"],
+            "hotspot_score": scored["hotspot_score"],
+            "risk_level": scored["risk_level"],
+        },
+        "count": len(results),
+        "scenarios": results,
+    }

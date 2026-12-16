@@ -1,30 +1,140 @@
 {
-  "zone_name": "Pilot Ward Zone 1",
-  "bbox": {
-    "south": 12.965,
-    "west": 77.630,
-    "north": 12.980,
-    "east": 77.648
-  },
-  "baseline_weather": {
-    "temperature_c": 31.5,
-    "relative_humidity_pct": 58,
-    "shortwave_radiation_wm2": 640,
-    "wind_speed_kmh": 11.0
-  },
-  "urban_features": {
-    "buildings": 420,
-    "roads": 185,
-    "green_spaces": 14,
-    "schools_hospitals": 5
-  },
-  "data_sources": {
-    "weather": "https://open-meteo.com/",
-    "features": "https://overpass-turbo.eu/",
-    "optional_phase_2": [
-      "https://earthengine.google.com/",
-      "https://earthexplorer.usgs.gov/",
-      "https://openaq.org/"
-    ]
-  }
+  "zones": [
+    {
+      "zone_name": "Kengeri Ward",
+      "bbox": {
+        "south": 12.91,
+        "west": 77.475,
+        "north": 12.927,
+        "east": 77.493
+      },
+      "baseline_weather": {
+        "temperature_c": 21.2,
+        "relative_humidity_pct": 60.0,
+        "shortwave_radiation_wm2": 0.0,
+        "wind_speed_kmh": 6.0
+      },
+      "urban_features": {
+        "buildings": 3140,
+        "roads": 875,
+        "green_spaces": 23,
+        "schools_hospitals": 11
+      },
+      "data_sources": {
+        "weather": "https://open-meteo.com/",
+        "urban_features": "https://overpass-turbo.eu/",
+        "mode": "live",
+        "last_updated_utc": "2026-12-16T16:25:46.867932+00:00"
+      }
+    },
+    {
+      "zone_name": "Indiranagar Ward",
+      "bbox": {
+        "south": 12.968,
+        "west": 77.635,
+        "north": 12.985,
+        "east": 77.653
+      },
+      "baseline_weather": {
+        "temperature_c": 21.5,
+        "relative_humidity_pct": 58.0,
+        "shortwave_radiation_wm2": 0.0,
+        "wind_speed_kmh": 5.6
+      },
+      "urban_features": {
+        "buildings": 690,
+        "roads": 210,
+        "green_spaces": 8,
+        "schools_hospitals": 8
+      },
+      "data_sources": {
+        "weather": "https://open-meteo.com/",
+        "urban_features": "https://overpass-turbo.eu/",
+        "mode": "partial-fallback",
+        "notes": "urban features fallback: RuntimeError",
+        "last_updated_utc": "2026-12-16T16:26:26.799152+00:00"
+      }
+    },
+    {
+      "zone_name": "Jayanagar Ward",
+      "bbox": {
+        "south": 12.918,
+        "west": 77.575,
+        "north": 12.936,
+        "east": 77.593
+      },
+      "baseline_weather": {
+        "temperature_c": 21.7,
+        "relative_humidity_pct": 55.0,
+        "shortwave_radiation_wm2": 0.0,
+        "wind_speed_kmh": 8.2
+      },
+      "urban_features": {
+        "buildings": 8054,
+        "roads": 1329,
+        "green_spaces": 27,
+        "schools_hospitals": 54
+      },
+      "data_sources": {
+        "weather": "https://open-meteo.com/",
+        "urban_features": "https://overpass-turbo.eu/",
+        "mode": "live",
+        "last_updated_utc": "2026-12-16T16:27:36.017503+00:00"
+      }
+    },
+    {
+      "zone_name": "Whitefield Ward",
+      "bbox": {
+        "south": 12.965,
+        "west": 77.741,
+        "north": 12.983,
+        "east": 77.759
+      },
+      "baseline_weather": {
+        "temperature_c": 20.5,
+        "relative_humidity_pct": 64.0,
+        "shortwave_radiation_wm2": 0.0,
+        "wind_speed_kmh": 7.5
+      },
+      "urban_features": {
+        "buildings": 5495,
+        "roads": 798,
+        "green_spaces": 41,
+        "schools_hospitals": 20
+      },
+      "data_sources": {
+        "weather": "https://open-meteo.com/",
+        "urban_features": "https://overpass-turbo.eu/",
+        "mode": "live",
+        "last_updated_utc": "2026-12-16T16:28:23.064920+00:00"
+      }
+    },
+    {
+      "zone_name": "Malleshwaram Ward",
+      "bbox": {
+        "south": 12.997,
+        "west": 77.562,
+        "north": 13.015,
+        "east": 77.58
+      },
+      "baseline_weather": {
+        "temperature_c": 22.6,
+        "relative_humidity_pct": 52.0,
+        "shortwave_radiation_wm2": 0.0,
+        "wind_speed_kmh": 7.4
+      },
+      "urban_features": {
+        "buildings": 6399,
+        "roads": 1339,
+        "green_spaces": 52,
+        "schools_hospitals": 45
+      },
+      "data_sources": {
+        "weather": "https://open-meteo.com/",
+        "urban_features": "https://overpass-turbo.eu/",
+        "mode": "live",
+        "last_updated_utc": "2026-12-16T16:29:39.533875+00:00"
+      }
+    }
+  ]
 }
