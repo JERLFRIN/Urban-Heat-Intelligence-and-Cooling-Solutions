@@ -1,7 +1,22 @@
 # Tech Stack — Urban Heat Intelligence & Cooling Solutions
 
+## At-a-Glance Summary
+
+| Layer / Area | Technology / Tool | Role in Project |
+| :--- | :--- | :--- |
+| **Workflow & Version Control** | Git, GitHub (`main`, `backend`, `frontend`, `sync-check`) | Parallel two-computer development, hourly/periodic integration syncs, and source control |
+| **Language & Runtime** | Python (`3.14.5` dev; `3.10+` target), `.venv` | Core backend logic, data processing, API server, and cross-device runtime |
+| **Backend API & Server** | FastAPI, Pydantic, Uvicorn (`:8000`) | REST endpoints (`/health`, `/zones`, `/simulate`, `/compare`), validation, and CORS |
+| **Data & Scoring** | Pandas, Requests, Python stdlib (`json`, `pathlib`, `math`, `unittest`), `pilot_zone.json` | Data fetching/inspection, zone normalization, UHI scoring, and cooling simulation |
+| **Testing** | `unittest`, `httpx` / `pytest` | Unit and API endpoint verification |
+| **Frontend & Mapping** | HTML5, CSS3, JavaScript, Leaflet.js + OSM Tiles, Live Server | Interactive heat map, cause breakdown cards, and cooling intervention sliders |
+| **Data Sources** | Open-Meteo API, OpenStreetMap Overpass API | Free baseline weather and urban feature data (plus optional Phase 2 sources) |
+| **Editor & AI Assistant** | Visual Studio Code, GitHub Copilot (Student) | Code editing, integrated terminal, and AI-assisted development |
+
+---
+
 ## 1. Architecture & Collaboration Workflow
-- **Parallel Multi-Computer Development:** Work is split across two machines using dedicated Git branches (`backend` for Computer 1, `frontend` for Computer 2) and `main` as the verified shared branch[cite: 3].
+- **Parallel Multi-Computer Development:** Work is split across two machines using dedicated Git branches (`backend` for Computer 1, `frontend` for Computer 2) and `main` as the verified shared branch.
 - **Periodic Integration Syncs:** `backend` and `frontend` are merged and tested together on a temporary `sync-check` branch before promoting verified updates into `main` and syncing both branches back to `origin`.
 - **Free-First & Deterministic Design:** Built around free APIs/datasets and deterministic local scoring/simulation logic so demos and automated tests run reliably offline or under API rate limits[cite: 2, 4].
 
