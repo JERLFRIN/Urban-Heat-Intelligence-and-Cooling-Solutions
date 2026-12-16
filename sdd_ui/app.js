@@ -10,17 +10,30 @@ function resolveApiBase() {
   if (queryApi) {
     const normalized = queryApi.trim().toLowerCase();
     if (normalized === "reset" || normalized === "local") {
-      localStorage.removeItem("uhi_api_base");
+      try {
+        localStorage.removeItem("uhi_api_base");
+      } catch (err) {
+        // Storage may be unavailable for file:// or privacy-restricted browsers.
+      }
     } else {
       const url = stripTrailingSlash(queryApi);
       if (/^https?:\/\//i.test(url)) {
-        localStorage.setItem("uhi_api_base", url);
+        try {
+          localStorage.setItem("uhi_api_base", url);
+        } catch (err) {
+          // Storage may be unavailable for file:// or privacy-restricted browsers.
+        }
         return url;
       }
     }
   }
 
-  const stored = stripTrailingSlash(localStorage.getItem("uhi_api_base"));
+  let stored = "";
+  try {
+    stored = stripTrailingSlash(localStorage.getItem("uhi_api_base"));
+  } catch (err) {
+    // Storage may be unavailable for file:// or privacy-restricted browsers.
+  }
   if (/^https?:\/\//i.test(stored)) return stored;
 
   const metaApi = stripTrailingSlash(
