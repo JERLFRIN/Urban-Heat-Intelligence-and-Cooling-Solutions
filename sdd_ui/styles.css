@@ -40,6 +40,24 @@ body {
   font-size: 1.15rem;
 }
 
+.brand-lockup {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-mark {
+  display: block;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+}
+
+.brand-copy {
+  min-width: 0;
+}
+
 .subtitle {
   margin: 2px 0 0;
   font-size: 0.85rem;
@@ -252,6 +270,11 @@ select {
   background: #ffffff;
   border-top: 1px solid #d9e2ec;
   padding: 12px 14px 14px;
+}
+
+.map-panel .scenario-card {
+  min-width: 0;
+  margin: 12px;
 }
 
 .ranking-card h2 {
@@ -603,6 +626,16 @@ select {
     align-items: flex-start;
   }
 
+  .brand-lockup {
+    gap: 10px;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+  }
+
   .header-status,
   .sync-controls {
     width: 100%;
@@ -614,6 +647,10 @@ select {
 
   .layout {
     padding: 10px;
+  }
+
+  .map-panel .scenario-card {
+    margin: 10px;
   }
 
   .metrics-grid,

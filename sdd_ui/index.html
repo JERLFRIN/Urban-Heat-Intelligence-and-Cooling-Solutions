@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="uhi-api-base" content="" />
-  <title>Urban Heat Intelligence &amp; Cooling Solutions — Prototype</title>
+  <title>HeatLens BLR — Live Urban Heat &amp; Cooling Intelligence</title>
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -14,9 +14,20 @@
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <h1>Urban Heat Intelligence &amp; Cooling Solutions</h1>
-      <p class="subtitle">SDD Prototype — Hotspot Mapping, Cause Diagnosis &amp; Cooling Simulator</p>
+    <div class="brand-lockup">
+      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+        <rect x="1" y="1" width="34" height="34" rx="10" fill="#183c54" stroke="#52758a" />
+        <path d="M8 23.5c2.4-3.1 4.2-3.3 6.2-2.7 2 .6 3.2-.3 4.8-3.2"
+          fill="none" stroke="#ffb454" stroke-width="2.6" stroke-linecap="round" />
+        <path d="M19.2 8.5a10 10 0 1 1-8.5 16.4" fill="none" stroke="#67e8d1"
+          stroke-width="2.4" stroke-linecap="round" />
+        <circle cx="19" cy="17.5" r="2.4" fill="#ff7b5c" />
+        <path d="m20.8 15.8 4.1-4.1" stroke="#d8fff7" stroke-width="1.8" stroke-linecap="round" />
+      </svg>
+      <div class="brand-copy">
+        <h1>HeatLens BLR</h1>
+        <p class="subtitle">Live Urban Heat &amp; Cooling Intelligence</p>
+      </div>
     </div>
     <div class="header-status">
       <div id="apiStatus" class="status-pill" title="Connecting to API">
@@ -60,6 +71,29 @@
             </thead>
             <tbody id="wardRankingBody">
               <tr><td colspan="6" class="table-empty">Loading wards...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card scenario-card">
+        <h2>Cooling Scenario Comparison</h2>
+        <p id="scenarioStatus" class="muted" role="status">No scenarios loaded.</p>
+        <div class="scenario-actions">
+          <button id="comparePresetsBtn" type="button" class="btn-secondary">Compare Presets</button>
+          <button id="pinScenarioBtn" type="button" class="btn-secondary">+ Pin Current Mix</button>
+        </div>
+        <div id="scenarioTableWrap" class="table-wrap">
+          <table class="scenario-table">
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th>Mix (T/R/S)</th>
+                <th>Hotspot Score</th>
+                <th>Temperature</th>
+              </tr>
+            </thead>
+            <tbody id="scenarioTableBody">
+              <tr><td colspan="4" class="table-empty">Compare preset or pinned interventions.</td></tr>
             </tbody>
           </table>
         </div>
@@ -140,29 +174,6 @@
         </div>
       </div>
 
-      <div class="card scenario-card">
-        <h2>Cooling Scenario Comparison</h2>
-        <p id="scenarioStatus" class="muted" role="status">No scenarios loaded.</p>
-        <div class="scenario-actions">
-          <button id="comparePresetsBtn" type="button" class="btn-secondary">Compare Presets</button>
-          <button id="pinScenarioBtn" type="button" class="btn-secondary">+ Pin Current Mix</button>
-        </div>
-        <div id="scenarioTableWrap" class="table-wrap">
-          <table class="scenario-table">
-            <thead>
-              <tr>
-                <th>Scenario</th>
-                <th>Mix (T/R/S)</th>
-                <th>Hotspot Score</th>
-                <th>Temperature</th>
-              </tr>
-            </thead>
-            <tbody id="scenarioTableBody">
-              <tr><td colspan="4" class="table-empty">Compare preset or pinned interventions.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
     </aside>
   </main>
 
