@@ -19,7 +19,10 @@
       <p class="subtitle">SDD Prototype — Hotspot Mapping, Cause Diagnosis &amp; Cooling Simulator</p>
     </div>
     <div class="header-status">
-      <div id="apiStatus" class="status-pill">Connecting to API...</div>
+      <div id="apiStatus" class="status-pill" title="Connecting to API">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="apiStatusText">Connecting...</span>
+      </div>
       <div class="sync-controls">
         <span id="lastUpdated" class="last-updated">Waiting for sync...</span>
         <button id="refreshNowBtn" type="button" class="refresh-btn">Refresh</button>
@@ -29,7 +32,16 @@
 
   <main class="layout">
     <section class="map-panel">
-      <div id="map"></div>
+      <div class="map-shell">
+        <div id="map"></div>
+        <div class="map-legend" aria-label="Hotspot score color legend">
+          <strong>Hotspot Score</strong>
+          <span><i class="legend-low"></i>Low</span>
+          <span><i class="legend-moderate"></i>Moderate</span>
+          <span><i class="legend-high"></i>High</span>
+          <span><i class="legend-critical"></i>Critical</span>
+        </div>
+      </div>
       <div class="ranking-card">
         <div class="section-heading">
           <h2>Bengaluru Wards Heat Overview</h2>
@@ -88,6 +100,7 @@
           <li><span>Road &amp; Asphalt</span><strong id="causeRoad">--%</strong></li>
           <li><span>Green Deficit</span><strong id="causeGreen">--%</strong></li>
         </ul>
+        <div id="driverBreakdown" class="driver-list" aria-label="Heat driver breakdown"></div>
         <h3>Recommended Actions</h3>
         <ul id="actionList" class="action-list"></ul>
       </div>

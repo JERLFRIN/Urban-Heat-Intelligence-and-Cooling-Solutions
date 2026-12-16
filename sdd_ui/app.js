@@ -66,6 +66,7 @@ let pinnedScenarios = [];
 
 const els = {
   apiStatus: document.getElementById("apiStatus"),
+  apiStatusText: document.getElementById("apiStatusText"),
   lastUpdated: document.getElementById("lastUpdated"),
   refreshNowBtn: document.getElementById("refreshNowBtn"),
   zoneSelect: document.getElementById("zoneSelect"),
@@ -97,9 +98,25 @@ const els = {
   pinScenarioBtn: document.getElementById("pinScenarioBtn"),
   scenarioStatus: document.getElementById("scenarioStatus"),
   scenarioTableBody: document.getElementById("scenarioTableBody"),
+  driverBreakdown: document.getElementById("driverBreakdown"),
 };
 
 els.apiStatus.title = `Connected to ${API_BASE}`;
+
+function getRiskLevel(score) {
+  const numericScore = Number(score) || 0;
+  if (numericScore >= 75) return { label: "Critical", cssClass: "risk-critical" };
+  if (numericScore >= 55) return { label: "High", cssClass: "risk-high" };
+  if (numericScore >= 30) return { label: "Moderate", cssClass: "risk-moderate" };
+  return { label: "Low", cssClass: "risk-low" };
+}
+
+function setStatusState(state, text) {
+  if (!els.apiStatus || !els.apiStatusText) return;
+  els.apiStatus.classList.remove("live", "cached", "offline");
+  if (state) els.apiStatus.classList.add(state);
+  els.apiStatusText.textContent = text;
+}
 
 function heatColor(score) {
   if (score >= 75) return "#d62828";
@@ -147,9 +164,10 @@ function renderWardRanking() {
   sorted.forEach((zone) => {
     const tr = document.createElement("tr");
     if (zone.zone_id === activeZoneId) tr.className = "selected";
+    const risk = getRiskLevel(zone.hotspot_score);
     tr.innerHTML =
       `<td><strong>${zone.zone_name}</strong></td>` +
-      `<td>${zone.hotspot_score} / 100</td>` +
+      `<td>${zone.hotspot_score} / 100 <span class="risk-badge ${risk.cssClass}">${risk.label}</span></td>` +
       `<td>${zone.current_temp_c}°C</td>` +
       `<td>+${zone.uhi_uplift_c}°C</td>` +
       `<td>${zone.primary_cause}</td>` +
@@ -161,7 +179,10 @@ function renderWardRanking() {
 
 function renderZoneDetails(zone) {
   els.zoneSummary.textContent = zone.summary;
-  els.hotspotScore.textContent = `${zone.hotspot_score} / 100 (${zone.risk_level})`;
+  const risk = getRiskLevel(zone.hotspot_score);
+  els.hotspotScore.innerHTML =
+    `${zone.hotspot_score} / 100 ` +
+    `<span class="risk-badge ${risk.cssClass}">${risk.label}</span>`;
   els.uhiUplift.textContent = `+${zone.uhi_uplift_c}°C`;
   els.currentTemp.textContent = `${zone.current_temp_c}°C`;
   els.sensitiveCount.textContent = zone.sensitive_sites?.schools_hospitals ?? 0;
@@ -174,6 +195,49 @@ function renderZoneDetails(zone) {
     const li = document.createElement("li");
     li.textContent = act;
     els.actionList.appendChild(li);
+  });
+  renderDriverBreakdown(zone);
+}
+
+function renderDriverBreakdown(zone) {
+  if (!els.driverBreakdown) return;
+  const causes = zone.cause_breakdown || {};
+  const weather = zone.baseline_weather || {};
+  const drivers = [
+    {
+      label: "Building Mass",
+      value: Number(causes.building_mass_pct) || 0,
+      color: "#d95d39",
+    },
+    {
+      label: "Road / Impervious",
+      value: Number(causes.road_asphalt_pct) || 0,
+      color: "#f77f00",
+    },
+    {
+      label: "Canopy Deficit",
+      value: Number(causes.green_deficit_pct) || 0,
+      color: "#2a9d8f",
+    },
+    {
+      label: "Ambient Heat",
+      value: Math.min(100, Math.max(0, (Number(weather.temperature_c) || 0) * 2.5)),
+      color: "#d62828",
+    },
+  ];
+  els.driverBreakdown.innerHTML = "";
+  drivers.forEach((driver) => {
+    const row = document.createElement("div");
+    row.className = "driver-row";
+    row.innerHTML =
+      `<span>${driver.label}</span>` +
+      `<div class="driver-bar-track"><div class="driver-bar-fill" style="background:${driver.color}"></div></div>` +
+      `<strong>${driver.value.toFixed(1)}%</strong>`;
+    els.driverBreakdown.appendChild(row);
+    requestAnimationFrame(() => {
+      const fill = row.querySelector(".driver-bar-fill");
+      if (fill) fill.style.width = `${Math.min(100, Math.max(0, driver.value))}%`;
+    });
   });
 }
 
@@ -262,7 +326,7 @@ function presetScenarios() {
   ];
 }
 
-async function compareScenarios(usePinned = false) {
+async function compareScenarios(usePinned = false, animateRows = false) {
   if (isComparing || !activeZoneId) return;
   isComparing = true;
   comparisonLoaded = true;
@@ -299,18 +363,33 @@ async function compareScenarios(usePinned = false) {
       a.result.simulated_hotspot_score - b.result.simulated_hotspot_score
     );
     const bestScore = ranked[0].result.simulated_hotspot_score;
+    const bestTempDrop = Math.max(
+      0,
+      ...ranked.map(({ result }) => Number(result.temp_drop_c) || 0)
+    );
     els.scenarioTableBody.innerHTML = "";
 
     ranked.forEach(({ result, name }) => {
       const tr = document.createElement("tr");
+      if (animateRows) tr.classList.add("compare-row-enter");
       const mix = result.interventions;
       const isTop = result.simulated_hotspot_score === bestScore;
+      const tempDrop = Number(result.temp_drop_c) || 0;
+      const barWidth = bestTempDrop > 0
+        ? Math.round((tempDrop / bestTempDrop) * 100)
+        : 0;
+      const scoreReduction = Number(result.score_reduction) || 0;
       tr.innerHTML =
         `<td><strong>${name}</strong>${isTop ? '<span class="top-cooling-badge">Top Cooling</span>' : ""}</td>` +
         `<td>${mix.tree_pct}% / ${mix.cool_roof_pct}% / ${mix.shade_pct}%</td>` +
-        `<td>${result.simulated_hotspot_score} (${result.score_reduction >= 0 ? "-" : "+"}${Math.abs(result.score_reduction)})</td>` +
-        `<td>${result.simulated_temp_c}°C (-${result.temp_drop_c}°C)</td>`;
+        `<td>${result.simulated_hotspot_score} (-${scoreReduction})</td>` +
+        `<td>${result.simulated_temp_c}°C (-${tempDrop.toFixed(2)}°C)` +
+        `<div class="compare-bar-track" aria-label="${tempDrop.toFixed(2)} degrees Celsius reduction"><div class="compare-bar-fill"></div></div></td>`;
       els.scenarioTableBody.appendChild(tr);
+      requestAnimationFrame(() => {
+        const fill = tr.querySelector(".compare-bar-fill");
+        if (fill) fill.style.width = `${barWidth}%`;
+      });
     });
     els.scenarioStatus.textContent = `Compared ${ranked.length} scenarios for ${payload.zone_name}.`;
   } catch (err) {
@@ -334,7 +413,7 @@ async function syncZones(forceRefresh = false) {
   try {
     const healthRes = await fetch(`${API_BASE}/health`);
     if (!healthRes.ok) throw new Error("Health check failed");
-    els.apiStatus.textContent = "API Connected";
+    setStatusState("live", "Live Open-Meteo");
     els.apiStatus.title = `Connected to ${API_BASE}`;
 
     const url = forceRefresh ? `${API_BASE}/refresh` : `${API_BASE}/zones`;
@@ -359,6 +438,14 @@ async function syncZones(forceRefresh = false) {
       renderMapZones();
       const zone = zonesData.find((item) => item.zone_id === activeZoneId);
       if (zone) renderZoneDetails(zone);
+      const cacheStatus = zone?.data_sources?.cache_status;
+      if (cacheStatus === "fresh-live") {
+        setStatusState("live", "Live Open-Meteo");
+      } else if (cacheStatus === "stale-fallback" || cacheStatus === "seeded-baseline") {
+        setStatusState("cached", "Cached");
+      } else {
+        setStatusState("cached", "Cached");
+      }
       await runSimulation();
       if (comparisonLoaded) await compareScenarios(pinnedScenarios.length > 0);
       if (!initialLoadComplete) {
@@ -369,7 +456,7 @@ async function syncZones(forceRefresh = false) {
     }
     updateLastUpdated(payload.last_updated_utc);
   } catch (err) {
-    els.apiStatus.textContent = "API Offline — Check Backend URL";
+    setStatusState("offline", "Offline");
     els.apiStatus.title = `Unable to reach ${API_BASE}`;
     els.lastUpdated.textContent = "Cache unavailable";
   } finally {
@@ -382,6 +469,7 @@ async function syncZones(forceRefresh = false) {
 }
 
 async function boot() {
+  setStatusState("", "Connecting...");
   initMap();
   await syncZones(false);
 }
@@ -397,7 +485,7 @@ els.resetBtn.addEventListener("click", () => {
   runSimulation();
 });
 els.refreshNowBtn.addEventListener("click", () => syncZones(true));
-els.comparePresetsBtn.addEventListener("click", () => compareScenarios(false));
+els.comparePresetsBtn.addEventListener("click", () => compareScenarios(false, true));
 els.pinScenarioBtn.addEventListener("click", () => {
   if (pinnedScenarios.length >= 5) {
     els.scenarioStatus.textContent = "A maximum of 5 pinned scenarios is supported.";
@@ -410,7 +498,7 @@ els.pinScenarioBtn.addEventListener("click", () => {
     shade_pct: Number(els.shadeSlider.value),
   });
   els.scenarioStatus.textContent = `${pinnedScenarios.length} pinned scenario${pinnedScenarios.length === 1 ? "" : "s"} ready.`;
-  compareScenarios(true);
+  compareScenarios(true, true);
 });
 
 document.addEventListener("visibilitychange", () => {
