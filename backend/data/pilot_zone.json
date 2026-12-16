@@ -1,0 +1,30 @@
+﻿{
+  "zone_name": "Pilot Ward Zone 1",
+  "bbox": {
+    "south": 12.965,
+    "west": 77.630,
+    "north": 12.980,
+    "east": 77.648
+  },
+  "baseline_weather": {
+    "temperature_c": 31.5,
+    "relative_humidity_pct": 58,
+    "shortwave_radiation_wm2": 640,
+    "wind_speed_kmh": 11.0
+  },
+  "urban_features": {
+    "buildings": 420,
+    "roads": 185,
+    "green_spaces": 14,
+    "schools_hospitals": 5
+  },
+  "data_sources": {
+    "weather": "https://open-meteo.com/",
+    "features": "https://overpass-turbo.eu/",
+    "optional_phase_2": [
+      "https://earthengine.google.com/",
+      "https://earthexplorer.usgs.gov/",
+      "https://openaq.org/"
+    ]
+  }
+}
