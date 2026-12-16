@@ -6,9 +6,9 @@ A web-based prototype for mapping Urban Heat Island (UHI) hotspots, diagnosing l
 Map neighbourhood heat hotspots, identify their underlying causes (such as dense buildings, road/asphalt exposure, and limited green cover), and simulate "What-If" cooling interventions (**+Tree Cover**, **Cool Roofs**, and **Shade Structures**) with diminishing returns to estimate temperature drops and electricity savings.
 
 ## Team
-- **Jerlfrin J G** — **Backend, Data Pipeline & Scoring Engine:** Built the UHI hotspot scoring model, diminishing-returns cooling simulation math, dataset normalization (`pilot_zone.json`), FastAPI REST endpoints (`api.py`), and automated test suite.
-- **Gunti Aswini** — **Frontend, Interactive Map & UI:** Developed the Leaflet.js heat map visualization, zone inspection views, and responsive user interface components.
-- **Tejaswini Chunduri** — **Frontend, Simulation Controls & UX Flow:** Built the interactive cooling intervention sliders, cause-breakdown cards, and *Before vs. After* impact comparison workflow.
+- **Jerlfrin J G** — Backend & Scoring: UHI scoring, cooling simulation, `pilot_zone.json` handling, FastAPI API, and tests.
+- **Gunti Aswini** — Frontend & Map: Leaflet.js heat map, zone views, and UI layout.
+- **Tejaswini Chunduri** — Frontend & Simulator: Cooling sliders, cause cards, and before/after comparisons.
 
 ## Collaboration & Branching Workflow
 - **`main`**: Verified shared branch holding integrated, tested code and specifications.
