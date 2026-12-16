@@ -368,6 +368,56 @@ class SQLiteDatabaseTests(unittest.TestCase):
         self.assertIn("before_after", result)
         self.assertGreaterEqual(result["temp_drop_c"], 0.0)
 
+    def test_compare_preserves_valid_results_and_zone_lookup(self) -> None:
+        app.state.db_path = self.db_path
+        app.state.seed_path = self.seed_path
+        app.state.ttl_seconds = 900
+        app.state.auto_refresh = False
+        app.state.weather_fetcher = None
+
+        client = TestClient(app)
+        valid = client.get("/zones/kengeri-ward")
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(valid.json()["zone_id"], "kengeri-ward")
+
+        missing = client.get("/zones/nonexistent-zone-id")
+        self.assertEqual(missing.status_code, 404)
+
+        compared = client.post(
+            "/compare",
+            json={
+                "zone_id": "kengeri-ward",
+                "scenarios": [
+                    {"tree_pct": 0, "cool_roof_pct": 0, "shade_pct": 0},
+                    {"tree_pct": 40, "cool_roof_pct": 10, "shade_pct": 10},
+                    {"tree_pct": 30, "cool_roof_pct": 30, "shade_pct": 25},
+                ],
+            },
+        )
+        self.assertEqual(compared.status_code, 200)
+        result = compared.json()
+        self.assertEqual(result["zone_id"], "kengeri-ward")
+        self.assertEqual(result["count"], 3)
+        self.assertEqual(len(result["scenarios"]), 3)
+        self.assertIn("baseline", result)
+        for scenario in result["scenarios"]:
+            self.assertIn("before_after", scenario)
+            self.assertGreaterEqual(scenario["simulated_hotspot_score"], 0.0)
+            self.assertLessEqual(scenario["simulated_hotspot_score"], 100.0)
+
+    def test_cors_preflight_allows_external_static_origin(self) -> None:
+        client = TestClient(app)
+        preflight = client.options(
+            "/zones",
+            headers={
+                "Origin": "https://example.github.io",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        self.assertEqual(preflight.status_code, 200)
+        allowed_origin = preflight.headers.get("access-control-allow-origin")
+        self.assertIn(allowed_origin, ("*", "https://example.github.io"))
+
 
 if __name__ == "__main__":
     unittest.main()

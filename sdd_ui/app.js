@@ -1,5 +1,45 @@
-const API_BASE = "http://127.0.0.1:8000";
 const AUTO_REFRESH_INTERVAL_MS = 60000;
+
+function stripTrailingSlash(value) {
+  return String(value || "").trim().replace(/\/+$/, "");
+}
+
+function resolveApiBase() {
+  const params = new URLSearchParams(window.location.search);
+  const queryApi = params.get("api");
+  if (queryApi) {
+    const normalized = queryApi.trim().toLowerCase();
+    if (normalized === "reset" || normalized === "local") {
+      localStorage.removeItem("uhi_api_base");
+    } else {
+      const url = stripTrailingSlash(queryApi);
+      if (/^https?:\/\//i.test(url)) {
+        localStorage.setItem("uhi_api_base", url);
+        return url;
+      }
+    }
+  }
+
+  const stored = stripTrailingSlash(localStorage.getItem("uhi_api_base"));
+  if (/^https?:\/\//i.test(stored)) return stored;
+
+  const metaApi = stripTrailingSlash(
+    document.querySelector('meta[name="uhi-api-base"]')?.content
+  );
+  if (/^https?:\/\//i.test(metaApi)) return metaApi;
+
+  const globalApi = stripTrailingSlash(window.UHI_API_BASE);
+  if (/^https?:\/\//i.test(globalApi)) return globalApi;
+
+  const protocol = window.location.protocol;
+  const hostname = window.location.hostname;
+  if (protocol === "file:" || hostname === "localhost" || hostname === "127.0.0.1") {
+    return "http://127.0.0.1:8000";
+  }
+  return window.location.origin;
+}
+
+const API_BASE = resolveApiBase();
 
 let map;
 let zoneLayer;
@@ -7,6 +47,9 @@ let zonesData = [];
 let activeZoneId = null;
 let isSyncing = false;
 let initialLoadComplete = false;
+let isComparing = false;
+let comparisonLoaded = false;
+let pinnedScenarios = [];
 
 const els = {
   apiStatus: document.getElementById("apiStatus"),
@@ -36,7 +79,14 @@ const els = {
   afterScore: document.getElementById("afterScore"),
   tempDrop: document.getElementById("tempDrop"),
   elecSavings: document.getElementById("elecSavings"),
+  wardRankingBody: document.getElementById("wardRankingBody"),
+  comparePresetsBtn: document.getElementById("comparePresetsBtn"),
+  pinScenarioBtn: document.getElementById("pinScenarioBtn"),
+  scenarioStatus: document.getElementById("scenarioStatus"),
+  scenarioTableBody: document.getElementById("scenarioTableBody"),
 };
+
+els.apiStatus.title = `Connected to ${API_BASE}`;
 
 function heatColor(score) {
   if (score >= 75) return "#d62828";
@@ -73,6 +123,26 @@ function renderMapZones() {
     );
     rect.on("click", () => selectZone(zone.zone_id, true));
     rect.addTo(zoneLayer);
+  });
+  renderWardRanking();
+}
+
+function renderWardRanking() {
+  if (!els.wardRankingBody) return;
+  const sorted = [...zonesData].sort((a, b) => b.hotspot_score - a.hotspot_score);
+  els.wardRankingBody.innerHTML = "";
+  sorted.forEach((zone) => {
+    const tr = document.createElement("tr");
+    if (zone.zone_id === activeZoneId) tr.className = "selected";
+    tr.innerHTML =
+      `<td><strong>${zone.zone_name}</strong></td>` +
+      `<td>${zone.hotspot_score} / 100</td>` +
+      `<td>${zone.current_temp_c}°C</td>` +
+      `<td>+${zone.uhi_uplift_c}°C</td>` +
+      `<td>${zone.primary_cause}</td>` +
+      `<td>${zone.data_sources?.cache_status || "unknown"}</td>`;
+    tr.addEventListener("click", () => selectZone(zone.zone_id, true, true));
+    els.wardRankingBody.appendChild(tr);
   });
 }
 
@@ -114,31 +184,40 @@ async function runSimulation() {
         shade_pct: shadePct,
       }),
     });
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Simulation unavailable");
     const sim = await res.json();
     els.beforeTemp.textContent = `${sim.before_after.before.temp_c}°C`;
     els.beforeScore.textContent = `${sim.before_after.before.hotspot_score}`;
     els.afterTemp.textContent = `${sim.before_after.after.temp_c}°C`;
     els.afterScore.textContent = `${sim.before_after.after.hotspot_score}`;
-    els.tempDrop.textContent = `-${sim.temp_drop_c}°C`;
+    const numericDrop = Number(sim.temp_drop_c) || 0;
+    els.tempDrop.textContent =
+      Math.abs(numericDrop) < 0.005
+        ? "0°C"
+        : `-${Math.abs(numericDrop).toFixed(2)}°C`;
     els.elecSavings.textContent = `${sim.estimated_electricity_savings_pct}%`;
   } catch (err) {
-    console.error(err);
+    els.scenarioStatus.textContent = "Simulation unavailable while the API is waking up.";
   }
 }
 
-async function selectZone(zoneId, panMap = false) {
+async function selectZone(zoneId, panMap = false, fitMap = false) {
   activeZoneId = zoneId;
   els.zoneSelect.value = zoneId;
   const zone = zonesData.find((z) => z.zone_id === zoneId);
   if (zone) {
     renderZoneDetails(zone);
     renderMapZones();
-    if (panMap && zone.center) {
-      map.panTo([zone.center.lat, zone.center.lon]);
+    if (panMap && zone.center) map.panTo([zone.center.lat, zone.center.lon]);
+    if (fitMap && zone.bbox) {
+      map.fitBounds([
+        [zone.bbox.south, zone.bbox.west],
+        [zone.bbox.north, zone.bbox.east],
+      ], { padding: [20, 20] });
     }
   }
   await runSimulation();
+  if (comparisonLoaded) await compareScenarios(false);
 }
 
 function updateLastUpdated(timestamp) {
@@ -155,6 +234,81 @@ function updateLastUpdated(timestamp) {
   els.lastUpdated.textContent = `Updated ${localTime} · Auto-sync 60s`;
 }
 
+function presetScenarios() {
+  return [
+    { name: "Baseline", tree_pct: 0, cool_roof_pct: 0, shade_pct: 0 },
+    {
+      name: "Current Slider Mix",
+      tree_pct: Number(els.treeSlider.value),
+      cool_roof_pct: Number(els.roofSlider.value),
+      shade_pct: Number(els.shadeSlider.value),
+    },
+    { name: "Green Canopy Push", tree_pct: 40, cool_roof_pct: 10, shade_pct: 10 },
+    { name: "Cool Roof Mandate", tree_pct: 10, cool_roof_pct: 45, shade_pct: 10 },
+    { name: "Balanced Ward Package", tree_pct: 30, cool_roof_pct: 30, shade_pct: 25 },
+  ];
+}
+
+async function compareScenarios(usePinned = false) {
+  if (isComparing || !activeZoneId) return;
+  isComparing = true;
+  comparisonLoaded = true;
+  els.comparePresetsBtn.disabled = true;
+  els.pinScenarioBtn.disabled = true;
+  els.scenarioStatus.textContent = "Comparing scenarios...";
+
+  const scenarios = usePinned && pinnedScenarios.length
+    ? pinnedScenarios
+    : presetScenarios();
+
+  try {
+    const res = await fetch(`${API_BASE}/compare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        zone_id: activeZoneId,
+        scenarios: scenarios.map(({ tree_pct, cool_roof_pct, shade_pct }) => ({
+          tree_pct,
+          cool_roof_pct,
+          shade_pct,
+        })),
+      }),
+    });
+    if (!res.ok) throw new Error("Comparison unavailable");
+    const payload = await res.json();
+    const results = payload.scenarios || [];
+    if (!results.length) throw new Error("No comparison results");
+
+    const ranked = results.map((result, index) => ({
+      result,
+      name: scenarios[index].name,
+    })).sort((a, b) =>
+      a.result.simulated_hotspot_score - b.result.simulated_hotspot_score
+    );
+    const bestScore = ranked[0].result.simulated_hotspot_score;
+    els.scenarioTableBody.innerHTML = "";
+
+    ranked.forEach(({ result, name }) => {
+      const tr = document.createElement("tr");
+      const mix = result.interventions;
+      const isTop = result.simulated_hotspot_score === bestScore;
+      tr.innerHTML =
+        `<td><strong>${name}</strong>${isTop ? '<span class="top-cooling-badge">Top Cooling</span>' : ""}</td>` +
+        `<td>${mix.tree_pct}% / ${mix.cool_roof_pct}% / ${mix.shade_pct}%</td>` +
+        `<td>${result.simulated_hotspot_score} (${result.score_reduction >= 0 ? "-" : "+"}${Math.abs(result.score_reduction)})</td>` +
+        `<td>${result.simulated_temp_c}°C (-${result.temp_drop_c}°C)</td>`;
+      els.scenarioTableBody.appendChild(tr);
+    });
+    els.scenarioStatus.textContent = `Compared ${ranked.length} scenarios for ${payload.zone_name}.`;
+  } catch (err) {
+    els.scenarioStatus.textContent = "Comparison unavailable while the API is waking up.";
+  } finally {
+    isComparing = false;
+    els.comparePresetsBtn.disabled = false;
+    els.pinScenarioBtn.disabled = false;
+  }
+}
+
 async function syncZones(forceRefresh = false) {
   if (isSyncing) return;
   isSyncing = true;
@@ -167,7 +321,8 @@ async function syncZones(forceRefresh = false) {
   try {
     const healthRes = await fetch(`${API_BASE}/health`);
     if (!healthRes.ok) throw new Error("Health check failed");
-    els.apiStatus.textContent = "API Connected (:8000)";
+    els.apiStatus.textContent = "API Connected";
+    els.apiStatus.title = `Connected to ${API_BASE}`;
 
     const url = forceRefresh ? `${API_BASE}/refresh` : `${API_BASE}/zones`;
     const zonesRes = await fetch(url, { method: forceRefresh ? "POST" : "GET" });
@@ -192,6 +347,7 @@ async function syncZones(forceRefresh = false) {
       const zone = zonesData.find((item) => item.zone_id === activeZoneId);
       if (zone) renderZoneDetails(zone);
       await runSimulation();
+      if (comparisonLoaded) await compareScenarios(pinnedScenarios.length > 0);
       if (!initialLoadComplete) {
         const center = zonesData.find((item) => item.zone_id === activeZoneId)?.center;
         if (center) map.setView([center.lat, center.lon], 14);
@@ -200,9 +356,9 @@ async function syncZones(forceRefresh = false) {
     }
     updateLastUpdated(payload.last_updated_utc);
   } catch (err) {
-    els.apiStatus.textContent = "API Offline — Start Uvicorn";
+    els.apiStatus.textContent = "API Offline — Check Backend URL";
+    els.apiStatus.title = `Unable to reach ${API_BASE}`;
     els.lastUpdated.textContent = "Cache unavailable";
-    console.error(err);
   } finally {
     isSyncing = false;
     if (forceRefresh) {
@@ -228,6 +384,21 @@ els.resetBtn.addEventListener("click", () => {
   runSimulation();
 });
 els.refreshNowBtn.addEventListener("click", () => syncZones(true));
+els.comparePresetsBtn.addEventListener("click", () => compareScenarios(false));
+els.pinScenarioBtn.addEventListener("click", () => {
+  if (pinnedScenarios.length >= 5) {
+    els.scenarioStatus.textContent = "A maximum of 5 pinned scenarios is supported.";
+    return;
+  }
+  pinnedScenarios.push({
+    name: `Pinned Mix ${pinnedScenarios.length + 1}`,
+    tree_pct: Number(els.treeSlider.value),
+    cool_roof_pct: Number(els.roofSlider.value),
+    shade_pct: Number(els.shadeSlider.value),
+  });
+  els.scenarioStatus.textContent = `${pinnedScenarios.length} pinned scenario${pinnedScenarios.length === 1 ? "" : "s"} ready.`;
+  compareScenarios(true);
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") syncZones(false);

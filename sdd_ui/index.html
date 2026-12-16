@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="uhi-api-base" content="" />
   <title>Urban Heat Intelligence &amp; Cooling Solutions — Prototype</title>
   <link
     rel="stylesheet"
@@ -29,6 +30,28 @@
   <main class="layout">
     <section class="map-panel">
       <div id="map"></div>
+      <div class="ranking-card">
+        <div class="section-heading">
+          <h2>Bengaluru Wards Heat Overview</h2>
+        </div>
+        <div id="wardTableWrap" class="table-wrap">
+          <table class="ranking-table">
+            <thead>
+              <tr>
+                <th>Ward</th>
+                <th>Hotspot Score</th>
+                <th>Local Temp</th>
+                <th>UHI Uplift</th>
+                <th>Primary Driver</th>
+                <th>Weather Status</th>
+              </tr>
+            </thead>
+            <tbody id="wardRankingBody">
+              <tr><td colspan="6" class="table-empty">Loading wards...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <aside class="inspector-panel">
@@ -101,6 +124,30 @@
         <div class="impact-summary">
           <p>Temperature Drop: <strong id="tempDrop">-0.00°C</strong></p>
           <p>Est. Electricity Savings: <strong id="elecSavings">0.0%</strong></p>
+        </div>
+      </div>
+
+      <div class="card scenario-card">
+        <h2>Cooling Scenario Comparison</h2>
+        <p id="scenarioStatus" class="muted" role="status">No scenarios loaded.</p>
+        <div class="scenario-actions">
+          <button id="comparePresetsBtn" type="button" class="btn-secondary">Compare Presets</button>
+          <button id="pinScenarioBtn" type="button" class="btn-secondary">+ Pin Current Mix</button>
+        </div>
+        <div id="scenarioTableWrap" class="table-wrap">
+          <table class="scenario-table">
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th>Mix (T/R/S)</th>
+                <th>Hotspot Score</th>
+                <th>Temperature</th>
+              </tr>
+            </thead>
+            <tbody id="scenarioTableBody">
+              <tr><td colspan="4" class="table-empty">Compare preset or pinned interventions.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </aside>
