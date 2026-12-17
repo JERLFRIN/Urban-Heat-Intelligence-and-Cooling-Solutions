@@ -102,12 +102,43 @@ const els = {
 
 els.apiStatus.title = `Connected to ${API_BASE}`;
 
+function getRelativeTier(score) {
+  const parsedScore = Number(score);
+  const numericScore = Number.isFinite(parsedScore) ? parsedScore : 0;
+  const fallbackTier = numericScore >= 70
+    ? { label: "Critical", cssClass: "risk-critical", color: "#d62828" }
+    : numericScore >= 56
+      ? { label: "High", cssClass: "risk-high", color: "#f77f00" }
+      : numericScore >= 40
+        ? { label: "Moderate", cssClass: "risk-moderate", color: "#fcbf49" }
+        : { label: "Low", cssClass: "risk-low", color: "#2a9d8f" };
+  const batchScores = zonesData
+    .map((zone) => Number(zone?.hotspot_score))
+    .filter(Number.isFinite);
+
+  if (batchScores.length === 0) return fallbackTier;
+
+  const minimum = Math.min(...batchScores);
+  const maximum = Math.max(...batchScores);
+  const spread = maximum - minimum;
+  if (spread < 1.5) return fallbackTier;
+
+  const relativeScore = (numericScore - minimum) / spread;
+  if (relativeScore >= 0.75) {
+    return { label: "Critical", cssClass: "risk-critical", color: "#d62828" };
+  }
+  if (relativeScore >= 0.45) {
+    return { label: "High", cssClass: "risk-high", color: "#f77f00" };
+  }
+  if (relativeScore >= 0.20) {
+    return { label: "Moderate", cssClass: "risk-moderate", color: "#fcbf49" };
+  }
+  return { label: "Low", cssClass: "risk-low", color: "#2a9d8f" };
+}
+
 function getRiskLevel(score) {
-  const numericScore = Number(score) || 0;
-  if (numericScore >= 70) return { label: "Critical", cssClass: "risk-critical" };
-  if (numericScore >= 56) return { label: "High", cssClass: "risk-high" };
-  if (numericScore >= 40) return { label: "Moderate", cssClass: "risk-moderate" };
-  return { label: "Low", cssClass: "risk-low" };
+  const { label, cssClass } = getRelativeTier(score);
+  return { label, cssClass };
 }
 
 function setStatusState(state, text) {
@@ -118,10 +149,7 @@ function setStatusState(state, text) {
 }
 
 function heatColor(score) {
-  if (score >= 70) return "#d62828";
-  if (score >= 56) return "#f77f00";
-  if (score >= 40) return "#fcbf49";
-  return "#2a9d8f";
+  return getRelativeTier(score).color;
 }
 
 function getZoneCenterLatLng(zone) {
