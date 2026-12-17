@@ -124,6 +124,95 @@ function heatColor(score) {
   return "#2a9d8f";
 }
 
+function getZoneCenterLatLng(zone) {
+  if (
+    zone.center &&
+    typeof zone.center.lat === "number" &&
+    typeof zone.center.lon === "number"
+  ) {
+    return [zone.center.lat, zone.center.lon];
+  }
+  const b = zone.bbox;
+  return [
+    (Number(b.south) + Number(b.north)) / 2,
+    (Number(b.west) + Number(b.east)) / 2,
+  ];
+}
+
+function buildPopupHtml(zone) {
+  const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+  const risk = getRiskLevel(zone.hotspot_score);
+  const score = Number(zone.hotspot_score) || 0;
+  const temperature = Number(zone.current_temp_c);
+  const uplift = Number(zone.uhi_uplift_c) || 0;
+  const sensitiveSites = Number(zone.sensitive_sites?.schools_hospitals) || 0;
+  const cacheStatus = zone.data_sources?.cache_status;
+  const weatherLabel = cacheStatus === "fresh-live"
+    ? "Live weather"
+    : cacheStatus === "seeded-baseline"
+      ? "Seeded baseline"
+      : "Cached weather";
+  const causes = [
+    ["Building Mass", Number(zone.cause_breakdown?.building_mass_pct) || 0, "#d95d39"],
+    ["Road / Impervious", Number(zone.cause_breakdown?.road_asphalt_pct) || 0, "#f77f00"],
+    ["Canopy Deficit", Number(zone.cause_breakdown?.green_deficit_pct) || 0, "#2a9d8f"],
+  ];
+  const causeRows = causes.map(([label, value, color]) => {
+    const percent = Math.min(100, Math.max(0, Number(value)));
+    return `
+      <div class="hl-popup-cause">
+        <div class="hl-popup-cause-label"><span>${label}</span><strong>${percent.toFixed(1)}%</strong></div>
+        <div class="hl-popup-bar"><span style="width:${percent}%;background:${color}"></span></div>
+      </div>`;
+  }).join("");
+
+  return `
+    <article class="hl-popup-card">
+      <header class="hl-popup-header">
+        <div>
+          <p class="hl-popup-eyebrow">BENGALURU WARD</p>
+          <h3 class="hl-popup-title">${escapeHtml(zone.zone_name)}</h3>
+        </div>
+        <span class="risk-badge ${risk.cssClass} hl-popup-risk">${risk.label}</span>
+      </header>
+      <div class="hl-popup-score">
+        <span>Hotspot score</span>
+        <strong>${score.toFixed(1)}<small> / 100</small></strong>
+      </div>
+      <div class="hl-popup-metrics">
+        <div class="hl-popup-metric">
+          <span>Local temperature</span>
+          <strong>${Number.isFinite(temperature) ? `${temperature.toFixed(1)}\u00b0C` : "--"}</strong>
+        </div>
+        <div class="hl-popup-metric">
+          <span>UHI uplift</span>
+          <strong>+${uplift.toFixed(1)}\u00b0C</strong>
+        </div>
+        <div class="hl-popup-metric">
+          <span>Schools / hospitals</span>
+          <strong>${sensitiveSites}</strong>
+        </div>
+        <div class="hl-popup-metric">
+          <span>Weather source</span>
+          <strong>${weatherLabel}</strong>
+        </div>
+      </div>
+      <div class="hl-popup-causes">
+        <h4>Heat drivers</h4>
+        ${causeRows}
+      </div>
+      <button class="hl-popup-focus" type="button" data-focus-zone="${escapeHtml(zone.zone_id)}">
+        Focus &amp; Simulate Zone
+      </button>
+    </article>`;
+}
+
 function initMap() {
   map = L.map("map").setView([12.8675, 77.439], 14);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -131,27 +220,93 @@ function initMap() {
     attribution: "&copy; OpenStreetMap contributors",
   }).addTo(map);
   zoneLayer = L.layerGroup().addTo(map);
+  map.on("popupopen", (event) => {
+    const popupElement = event.popup.getElement();
+    setTimeout(() => {
+      if (!popupElement?.isConnected) return;
+      const popupBounds = popupElement.getBoundingClientRect();
+      const mapBounds = map.getContainer().getBoundingClientRect();
+      const padding = 8;
+      const verticalPan = popupBounds.top < mapBounds.top + padding
+        ? mapBounds.top + padding - popupBounds.top
+        : popupBounds.bottom > mapBounds.bottom - padding
+          ? mapBounds.bottom - padding - popupBounds.bottom
+          : 0;
+      if (verticalPan) map.panBy([0, -verticalPan], { animate: false });
+    }, 300);
+    const focusButton = popupElement?.querySelector(".hl-popup-focus");
+    if (!focusButton) return;
+    focusButton.addEventListener("click", (clickEvent) => {
+      L.DomEvent.stopPropagation(clickEvent);
+      const zoneId = focusButton.getAttribute("data-focus-zone");
+      if (zoneId) selectZone(zoneId, true, true);
+    });
+  });
 }
 
 function renderMapZones() {
   zoneLayer.clearLayers();
   zonesData.forEach((zone) => {
     const b = zone.bbox;
+    const center = getZoneCenterLatLng(zone);
     const color = heatColor(zone.hotspot_score);
+    const score = Number(zone.hotspot_score) || 0;
+    const latitudeSpanMeters = Math.abs(Number(b.north) - Number(b.south)) * 111320;
+    const longitudeSpanMeters =
+      Math.abs(Number(b.east) - Number(b.west)) *
+      111320 *
+      Math.cos((center[0] * Math.PI) / 180);
+    const haloRadius = Math.max(
+      280,
+      Math.min(720, Math.max(latitudeSpanMeters, longitudeSpanMeters) * 0.42)
+    );
+    const intensity = Math.min(1, Math.max(0.35, score / 100));
     const rect = L.rectangle(
       [[b.south, b.west], [b.north, b.east]],
       {
         color,
         weight: zone.zone_id === activeZoneId ? 3 : 1.5,
         fillColor: color,
-        fillOpacity: 0.35,
+        fillOpacity: 0.22,
       }
     );
-    rect.bindPopup(
-      `<strong>${zone.zone_name}</strong><br/>Score: ${zone.hotspot_score}/100<br/>Temp: ${zone.current_temp_c}°C (+${zone.uhi_uplift_c}°C)`
-    );
-    rect.on("click", () => selectZone(zone.zone_id, true));
+    rect._hlZoneId = zone.zone_id;
+    rect.bindPopup(buildPopupHtml(zone), {
+      className: "hl-popup-shell",
+      maxWidth: 360,
+      maxHeight: 280,
+      minWidth: 280,
+    });
+    rect.on("click", async () => {
+      activeZoneId = zone.zone_id;
+      els.zoneSelect.value = zone.zone_id;
+      renderZoneDetails(zone);
+      renderWardRanking();
+      zoneLayer.eachLayer((layer) => {
+        if (layer._hlZoneId) {
+          layer.setStyle({ weight: layer._hlZoneId === activeZoneId ? 3 : 1.5 });
+        }
+      });
+      map.panTo(center);
+      await runSimulation();
+      if (comparisonLoaded) await compareScenarios(false);
+    });
     rect.addTo(zoneLayer);
+
+    [
+      { scale: 1, opacity: 0.035 },
+      { scale: 0.68, opacity: 0.075 },
+      { scale: 0.36, opacity: 0.14 },
+    ].forEach((halo) => {
+      L.circle(center, {
+        radius: haloRadius * halo.scale,
+        stroke: false,
+        fillColor: color,
+        fillOpacity: halo.opacity * intensity,
+        interactive: false,
+        bubblingMouseEvents: false,
+      }).addTo(zoneLayer);
+    });
   });
   renderWardRanking();
 }
