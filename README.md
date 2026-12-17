@@ -8,11 +8,12 @@ An interactive urban heat monitoring and cooling simulation dashboard for Bengal
 
 | Service | URL | Notes |
 | :--- | :--- | :--- |
-| **Live Dashboard** | [https://heatlens-ui-team-six.onrender.com/?api=https://heatlens-blr.onrender.com](https://heatlens-ui-team-six.onrender.com/?api=https://heatlens-blr.onrender.com) | Includes `?api=` query parameter to connect to the live backend |
-| **Backend API Health** | [https://heatlens-blr.onrender.com/health](https://heatlens-blr.onrender.com/health) | Returns service status, cached zone count, and cache timestamp |
+| **Live Dashboard** | [https://heatlens-ui-team-six.onrender.com/?api=https://430275d760620f.app.lhr.life](https://heatlens-ui-team-six.onrender.com/?api=https://430275d760620f.app.lhr.life) | Connects the Render static frontend to the tunneled local FastAPI backend for live Open-Meteo data |
+| **Backend API Health** | [https://430275d760620f.app.lhr.life/health](https://430275d760620f.app.lhr.life/health) | Returns service status, cached zone count, and cache timestamp |
 
-> **Browser & Free-Tier Notes:**
-> * **Cold Starts:** Render's free backend spins down after ~15 minutes of inactivity and can take ~30–60 seconds to wake up on the first request.
+> **Browser & Tunnel Notes:**
+> * **Local Tunnel Session:** The `https://430275d760620f.app.lhr.life` URL is backed by a local `localhost.run` tunnel—keep your local FastAPI backend and tunnel terminal running (and your laptop awake) while using or sharing the live link.
+> * **Render Fallback Note:** If you switch `?api=` back to `https://heatlens-blr.onrender.com`, Render's free backend can spin down after ~15 minutes of inactivity (~30–60s cold start) and may fall back to cached data when Open-Meteo rate-limits Render's shared IP.
 > * **Brave Browser:** If Brave Shields blocks cross-origin requests and shows an **Offline** badge, toggle **Shields DOWN** for the site and refresh.
 
 ---
@@ -21,15 +22,15 @@ An interactive urban heat monitoring and cooling simulation dashboard for Bengal
 
 Urban neighborhoods experience elevated local temperatures due to dense building mass, heat-retaining road/asphalt surfaces, and limited tree canopy. **HeatLens BLR** helps evaluate where heat risk is highest and how targeted cooling measures perform:
 
-* **Ward Heat Monitoring:** Tracks Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) using Open-Meteo weather data with SQLite WAL caching.
-* **Interactive Hotspot Map:** Visualizes ward risk on a Leaflet.js map with a floating severity legend:
-  * **Low:** `< 40`
-  * **Moderate:** `40 – 55.9`
-  * **High:** `56 – 69.9`
-  * **Critical:** `>= 70`
-* **Hotspot Cause Breakdown:** Highlights primary heat contributors (**Building Mass**, **Road & Asphalt**, and **Green Deficit**) for the selected zone.
-* **Cooling Intervention Simulator:** Simulates **+Tree Cover**, **Cool Roofs**, and **Shade Structures** with diminishing returns to estimate temperature drops and cooling impact.
-* **Cooling Scenario Comparison:** Compares cooling presets and pinned scenarios side by side below the ward overview table.
+- **Ward Heat Monitoring:** Tracks Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) using Open-Meteo weather data with SQLite WAL caching.
+- **Interactive Hotspot Map:** Visualizes ward risk on a Leaflet.js map with a floating severity legend:
+  - **Low:** `< 40`
+  - **Moderate:** `40 – 55.9`
+  - **High:** `56 – 69.9`
+  - **Critical:** `>= 70`
+- **Hotspot Cause Breakdown:** Highlights primary heat contributors (**Building Mass**, **Road & Asphalt**, and **Green Deficit**) for the selected zone.
+- **Cooling Intervention Simulator:** Simulates **+Tree Cover**, **Cool Roofs**, and **Shade Structures** with diminishing returns to estimate temperature drops and cooling impact.
+- **Cooling Scenario Comparison:** Compares cooling presets and pinned scenarios side by side below the ward overview table.
 
 ---
 
@@ -81,4 +82,5 @@ From the repository root in PowerShell:
 cd D:\Urban-Heat-Intelligence-and-Cooling-Solutions
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn backend.api:app --reload --host 0.0.0.0 --port 8000
+$env:PYTHONPATH = "."
+uvicorn backend.api:app --reload --host 127.0.0.1 --port 8000
