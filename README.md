@@ -1,35 +1,84 @@
-# Urban Heat Intelligence & Cooling Solutions
+# HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
 
-A web-based prototype for mapping Urban Heat Island (UHI) hotspots, diagnosing local heat drivers, and simulating cooling interventions for city planners, schools, hospitals, and communities.
+An interactive urban heat monitoring and cooling simulation dashboard for Bengaluru wards. It pairs live weather data cached in SQLite with a Leaflet.js map, local heat-driver breakdowns, cooling intervention sliders, and side-by-side scenario comparisons for city planners, schools, hospitals, and communities.
 
-## Problem Statement
-Map neighbourhood heat hotspots, identify their underlying causes (such as dense buildings, road/asphalt exposure, and limited green cover), and simulate "What-If" cooling interventions (**+Tree Cover**, **Cool Roofs**, and **Shade Structures**) with diminishing returns to estimate temperature drops and electricity savings.
+---
+
+## Live Deployment
+
+| Service | URL | Notes |
+| :--- | :--- | :--- |
+| **Live Dashboard** | [https://heatlens-ui-team-six.onrender.com/?api=https://heatlens-blr.onrender.com](https://heatlens-ui-team-six.onrender.com/?api=https://heatlens-blr.onrender.com) | Includes `?api=` query parameter to connect to the live backend |
+| **Backend API Health** | [https://heatlens-blr.onrender.com/health](https://heatlens-blr.onrender.com/health) | Returns service status, cached zone count, and cache timestamp |
+
+> **Browser & Free-Tier Notes:**
+> * **Cold Starts:** Render's free backend spins down after ~15 minutes of inactivity and can take ~30–60 seconds to wake up on the first request.
+> * **Brave Browser:** If Brave Shields blocks cross-origin requests and shows an **Offline** badge, toggle **Shields DOWN** for the site and refresh.
+
+---
+
+## Problem Statement & Core Capabilities
+
+Urban neighborhoods experience elevated local temperatures due to dense building mass, heat-retaining road/asphalt surfaces, and limited tree canopy. **HeatLens BLR** helps evaluate where heat risk is highest and how targeted cooling measures perform:
+
+* **Ward Heat Monitoring:** Tracks Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) using Open-Meteo weather data with SQLite WAL caching.
+* **Interactive Hotspot Map:** Visualizes ward risk on a Leaflet.js map with a floating severity legend:
+  * **Low:** `< 40`
+  * **Moderate:** `40 – 55.9`
+  * **High:** `56 – 69.9`
+  * **Critical:** `>= 70`
+* **Hotspot Cause Breakdown:** Highlights primary heat contributors (**Building Mass**, **Road & Asphalt**, and **Green Deficit**) for the selected zone.
+* **Cooling Intervention Simulator:** Simulates **+Tree Cover**, **Cool Roofs**, and **Shade Structures** with diminishing returns to estimate temperature drops and cooling impact.
+* **Cooling Scenario Comparison:** Compares cooling presets and pinned scenarios side by side below the ward overview table.
+
+---
 
 ## Team
-- **Jerlfrin J G** — Backend & Scoring: UHI scoring, cooling simulation, `pilot_zone.json` handling, FastAPI API, and tests.
-- **Gunti Aswini** — Frontend & Map: Leaflet.js heat map, zone views, and UI layout.
-- **Tejaswini Chunduri** — Frontend & Simulator: Cooling sliders, cause cards, and before/after comparisons.
 
-## Collaboration & Branching Workflow
-- **`main`**: Verified shared branch holding integrated, tested code and specifications.
-- **`backend`**: Backend data loading, normalization, scoring/simulation logic (`backend/scoring.py`), FastAPI endpoints (`backend/api.py`), and tests (`backend/test_backend.py`).
-- **`frontend`**: Interactive Leaflet.js map, hotspot cause cards, cooling sliders, and comparison UI.
-- **`sdd-specs`**: Specification-driven development docs under `spec/`.
-- **`sync-check` (temporary)**: Integration branch used to merge `backend` and `frontend` and verify compatibility before updating `main`.
+| Member | Focus Area | Responsibilities |
+| :--- | :--- | :--- |
+| **Jerlfrin J G** | Backend & Scoring | UHI scoring, cooling simulation, zone/baseline data handling, FastAPI endpoints, and backend tests |
+| **Gunti Aswini** | Frontend & Map | Leaflet.js heat map, zone views, and UI layout |
+| **Tejaswini Chunduri** | Frontend & Simulator | Cooling sliders, cause cards, and before/after comparisons |
 
-## Project Structure
-- `README.md` — Project overview, team roles, structure, and local setup guide
-- `techstack.md` — Project technology stack, tools, and portability guardrails
-- `requirements.md` — Functional and technical requirements
-- `datasets.md` — Free weather, map, and geospatial data sources
-- `topic-analysis.md` — Problem context, target users, and core features
-- `spec/` — Specification-driven development files (`01-system-overview.md` through `06-frontend-and-acceptance.md`)
-- `backend/` — FastAPI app (`api.py`), scoring and simulation engine (`scoring.py`), data fetch helper (`fetch_data.py`), dataset viewer (`view_dataset.py`), tests (`test_backend.py`), and baseline data (`data/pilot_zone.json`)
+---
 
-## How to Run Locally
+## Branches & Workflow
 
-### Backend (FastAPI + Uvicorn)
-1. Create and activate a virtual environment (`.venv`) and install dependencies (`fastapi`, `uvicorn`, `pandas`, `requests`, and `httpx`/`pytest` for testing).
-2. Start the API server from the repository root:
-   ```bash
-   uvicorn backend.api:app --reload
+| Branch | Purpose |
+| :--- | :--- |
+| **`sdd-specs`** | Active branch holding SDD specs (`spec/`), full-stack implementation, and live Render deployment source |
+| **`main`** | Baseline repository branch |
+
+*(Earlier feature and prototype branches—`backend`, `frontend`, and `sdd-prototype`—have been consolidated and cleaned up.)*
+
+---
+
+## Repository Structure
+
+| Path | Description |
+| :--- | :--- |
+| `README.md` | Project overview, live links, team roles, architecture, and setup guide |
+| `DEPLOYMENT_AND_TESTING.md` | Deployment and testing notes |
+| `Procfile` / `render.yaml` | Process and Render service deployment configuration |
+| `requirements.txt` | Python dependencies for the backend service |
+| `techstack.md` | Technology stack, tools, and portability guardrails |
+| `requirements.md` | Functional and technical requirements |
+| `datasets.md` | Weather, map, and geospatial data sources |
+| `topic-analysis.md` | Problem context, target users, and core features |
+| `spec/` | Specification-driven development docs (`01-system-overview.md` through `06-frontend-and-acceptance.md`) |
+| `backend/` | FastAPI app (`api.py`), scoring/simulation engine (`scoring.py`), weather fetch helper (`fetch_data.py`), dataset viewer (`view_dataset.py`), unit tests (`test_backend.py`), and baseline data (`data/pilot_zone.json`) |
+| `sdd_ui/` | Static web frontend (`index.html`, `app.js`, `styles.css`) |
+
+---
+
+## Running Locally
+
+### 1. Start the Backend (FastAPI + Uvicorn)
+From the repository root in PowerShell:
+
+```powershell
+cd D:\Urban-Heat-Intelligence-and-Cooling-Solutions
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn backend.api:app --reload --host 0.0.0.0 --port 8000
