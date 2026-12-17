@@ -139,15 +139,84 @@ function getZoneCenterLatLng(zone) {
   ];
 }
 
-function buildPopupHtml(zone) {
-  const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;",
   })[character]);
+}
+
+function getZoneSpatialInfo(zone) {
+  const bbox = zone?.bbox || {};
+  const south = Number(bbox.south);
+  const north = Number(bbox.north);
+  const west = Number(bbox.west);
+  const east = Number(bbox.east);
+  const hasLatitudeBounds = Number.isFinite(south) && Number.isFinite(north);
+  const hasLongitudeBounds = Number.isFinite(west) && Number.isFinite(east);
+  const hasCenter =
+    typeof zone?.center?.lat === "number" &&
+    typeof zone?.center?.lon === "number";
+  const lat = hasCenter
+    ? zone.center.lat
+    : hasLatitudeBounds
+      ? (south + north) / 2
+      : 0;
+  const lon = hasCenter
+    ? zone.center.lon
+    : hasLongitudeBounds
+      ? (west + east) / 2
+      : 0;
+  const latKm = hasLatitudeBounds ? Math.abs(north - south) * 111.32 : 0;
+  const lonKm =
+    hasLongitudeBounds
+      ? Math.abs(east - west) * 111.32 * Math.cos((lat * Math.PI) / 180)
+      : 0;
+  const score = Math.max(0, Math.min(100, Number(zone?.hotspot_score) || 0));
+  const radiusMeters = 220 + (score / 100) * 420;
+  const outerRadiusMeters = Math.round(radiusMeters * 1.45);
+
+  return {
+    lat,
+    lon,
+    latKm,
+    lonKm,
+    radiusMeters,
+    outerRadiusMeters,
+    centerLabel: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+    spanLabel: `${latKm.toFixed(1)} x ${lonKm.toFixed(1)} km`,
+  };
+}
+
+function getQuickCoolingPreview(zone) {
+  const baseScore = Math.max(0, Math.min(100, Number(zone?.hotspot_score) || 0));
+  const baseTemp = Number(zone?.current_temp_c) || 0;
+  const bFactor = 0.85 + ((Number(zone?.cause_breakdown?.building_mass_pct) || 33) / 100) * 0.45;
+  const gFactor = 0.85 + ((Number(zone?.cause_breakdown?.green_deficit_pct) || 33) / 100) * 0.45;
+  const scoreDrop = Math.min(
+    baseScore * 0.35,
+    Number((7.5 * ((bFactor + gFactor) / 2)).toFixed(1))
+  );
+  const tempDrop = Math.min(2.5, Number((0.45 + (scoreDrop / 100) * 3.2).toFixed(2)));
+  const projectedScore = Math.max(0, Math.round(baseScore - scoreDrop));
+  const projectedTemp = Number((baseTemp - tempDrop).toFixed(2));
+
+  return {
+    presetLabel: "+30% Trees \u00b7 +30% Roofs \u00b7 +20% Shade",
+    tempDrop,
+    scoreDrop,
+    projectedTemp,
+    projectedScore,
+  };
+}
+
+function buildPopupHtml(zone) {
   const risk = getRiskLevel(zone.hotspot_score);
+  const spatial = getZoneSpatialInfo(zone);
+  const preview = getQuickCoolingPreview(zone);
   const score = Number(zone.hotspot_score) || 0;
   const temperature = Number(zone.current_temp_c);
   const uplift = Number(zone.uhi_uplift_c) || 0;
@@ -203,14 +272,40 @@ function buildPopupHtml(zone) {
           <strong>${weatherLabel}</strong>
         </div>
       </div>
+      <div class="hl-popup-spatial">
+        <h4>Spatial context</h4>
+        <p><span>Center</span><strong>${spatial.centerLabel}</strong></p>
+        <p><span>Ward span</span><strong>~${spatial.spanLabel}</strong></p>
+        <p><span>Outer heat halo</span><strong>~${spatial.outerRadiusMeters} m</strong></p>
+      </div>
       <div class="hl-popup-causes">
         <h4>Heat drivers</h4>
         ${causeRows}
+      </div>
+      <div class="hl-popup-preview">
+        <h4>Quick cooling preview</h4>
+        <p class="hl-popup-preview-preset">${escapeHtml(preview.presetLabel)}</p>
+        <p><span>Estimated change</span><strong>-${preview.tempDrop.toFixed(2)}\u00b0C \u00b7 -${preview.scoreDrop.toFixed(1)} score</strong></p>
+        <p><span>Projected result</span><strong>${preview.projectedTemp.toFixed(2)}\u00b0C \u00b7 ${preview.projectedScore}/100</strong></p>
       </div>
       <button class="hl-popup-focus" type="button" data-focus-zone="${escapeHtml(zone.zone_id)}">
         Focus &amp; Simulate Zone
       </button>
     </article>`;
+}
+
+function buildTooltipHtml(zone) {
+  const spatial = getZoneSpatialInfo(zone);
+  const preview = getQuickCoolingPreview(zone);
+  return `
+    <div class="hl-tooltip-card">
+      <strong class="hl-tooltip-title">${escapeHtml(zone.zone_name)}</strong>
+      <span>Center ${spatial.centerLabel}</span>
+      <span>Spread ~${spatial.spanLabel} \u00b7 halo ~${spatial.outerRadiusMeters} m</span>
+      <strong class="hl-tooltip-cooling">
+        Preview: -${preview.tempDrop.toFixed(2)}\u00b0C \u00b7 -${preview.scoreDrop.toFixed(1)} score
+      </strong>
+    </div>`;
 }
 
 function initMap() {
@@ -249,17 +344,10 @@ function renderMapZones() {
   zonesData.forEach((zone) => {
     const b = zone.bbox;
     const center = getZoneCenterLatLng(zone);
+    const spatial = getZoneSpatialInfo(zone);
     const color = heatColor(zone.hotspot_score);
     const score = Number(zone.hotspot_score) || 0;
-    const latitudeSpanMeters = Math.abs(Number(b.north) - Number(b.south)) * 111320;
-    const longitudeSpanMeters =
-      Math.abs(Number(b.east) - Number(b.west)) *
-      111320 *
-      Math.cos((center[0] * Math.PI) / 180);
-    const haloRadius = Math.max(
-      280,
-      Math.min(720, Math.max(latitudeSpanMeters, longitudeSpanMeters) * 0.42)
-    );
+    const haloRadius = spatial.radiusMeters;
     const intensity = Math.min(1, Math.max(0.35, score / 100));
     const rect = L.rectangle(
       [[b.south, b.west], [b.north, b.east]],
@@ -276,6 +364,13 @@ function renderMapZones() {
       maxWidth: 360,
       maxHeight: 280,
       minWidth: 280,
+    });
+    rect.bindTooltip(buildTooltipHtml(zone), {
+      className: "hl-map-tooltip",
+      direction: "top",
+      sticky: true,
+      opacity: 0.98,
+      offset: [0, -4],
     });
     rect.on("click", async () => {
       activeZoneId = zone.zone_id;
@@ -294,12 +389,12 @@ function renderMapZones() {
     rect.addTo(zoneLayer);
 
     [
-      { scale: 1, opacity: 0.035 },
-      { scale: 0.68, opacity: 0.075 },
-      { scale: 0.36, opacity: 0.14 },
+      { radius: spatial.outerRadiusMeters, opacity: 0.035 },
+      { radius: haloRadius, opacity: 0.075 },
+      { radius: haloRadius * 0.55, opacity: 0.14 },
     ].forEach((halo) => {
       L.circle(center, {
-        radius: haloRadius * halo.scale,
+        radius: halo.radius,
         stroke: false,
         fillColor: color,
         fillOpacity: halo.opacity * intensity,
@@ -322,8 +417,8 @@ function renderWardRanking() {
     tr.innerHTML =
       `<td><strong>${zone.zone_name}</strong></td>` +
       `<td>${zone.hotspot_score} / 100 <span class="risk-badge ${risk.cssClass}">${risk.label}</span></td>` +
-      `<td>${zone.current_temp_c}°C</td>` +
-      `<td>+${zone.uhi_uplift_c}°C</td>` +
+      `<td>${zone.current_temp_c}\u00b0C</td>` +
+      `<td>+${zone.uhi_uplift_c}\u00b0C</td>` +
       `<td>${zone.primary_cause}</td>` +
       `<td>${zone.data_sources?.cache_status || "unknown"}</td>`;
     tr.addEventListener("click", () => selectZone(zone.zone_id, true, true));
@@ -337,8 +432,8 @@ function renderZoneDetails(zone) {
   els.hotspotScore.innerHTML =
     `${zone.hotspot_score} / 100 ` +
     `<span class="risk-badge ${risk.cssClass}">${risk.label}</span>`;
-  els.uhiUplift.textContent = `+${zone.uhi_uplift_c}°C`;
-  els.currentTemp.textContent = `${zone.current_temp_c}°C`;
+  els.uhiUplift.textContent = `+${zone.uhi_uplift_c}\u00b0C`;
+  els.currentTemp.textContent = `${zone.current_temp_c}\u00b0C`;
   els.sensitiveCount.textContent = zone.sensitive_sites?.schools_hospitals ?? 0;
   els.primaryCause.textContent = `Primary driver: ${zone.primary_cause}`;
   els.causeBuilding.textContent = `${zone.cause_breakdown.building_mass_pct}%`;
@@ -411,15 +506,15 @@ async function runSimulation() {
     });
     if (!res.ok) throw new Error("Simulation unavailable");
     const sim = await res.json();
-    els.beforeTemp.textContent = `${sim.before_after.before.temp_c}°C`;
+    els.beforeTemp.textContent = `${sim.before_after.before.temp_c}\u00b0C`;
     els.beforeScore.textContent = `${sim.before_after.before.hotspot_score}`;
-    els.afterTemp.textContent = `${sim.before_after.after.temp_c}°C`;
+    els.afterTemp.textContent = `${sim.before_after.after.temp_c}\u00b0C`;
     els.afterScore.textContent = `${sim.before_after.after.hotspot_score}`;
     const numericDrop = Number(sim.temp_drop_c) || 0;
     els.tempDrop.textContent =
       Math.abs(numericDrop) < 0.005
-        ? "0°C"
-        : `-${Math.abs(numericDrop).toFixed(2)}°C`;
+        ? "0\u00b0C"
+        : `-${Math.abs(numericDrop).toFixed(2)}\u00b0C`;
     els.elecSavings.textContent = `${sim.estimated_electricity_savings_pct}%`;
   } catch (err) {
     els.scenarioStatus.textContent = "Simulation unavailable while the API is waking up.";
@@ -456,7 +551,7 @@ function updateLastUpdated(timestamp) {
     return;
   }
   const localTime = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  els.lastUpdated.textContent = `Updated ${localTime} · Auto-sync 60s`;
+  els.lastUpdated.textContent = `Updated ${localTime} \u00b7 Auto-sync 60s`;
 }
 
 function presetScenarios() {
@@ -531,7 +626,7 @@ async function compareScenarios(usePinned = false, animateRows = false) {
         `<td><strong>${name}</strong>${isTop ? '<span class="top-cooling-badge">Top Cooling</span>' : ""}</td>` +
         `<td>${mix.tree_pct}% / ${mix.cool_roof_pct}% / ${mix.shade_pct}%</td>` +
         `<td>${result.simulated_hotspot_score} (-${scoreReduction})</td>` +
-        `<td>${result.simulated_temp_c}°C (-${tempDrop.toFixed(2)}°C)` +
+        `<td>${result.simulated_temp_c}\u00b0C (-${tempDrop.toFixed(2)}\u00b0C)` +
         `<div class="compare-bar-track" aria-label="${tempDrop.toFixed(2)} degrees Celsius reduction"><div class="compare-bar-fill"></div></div></td>`;
       els.scenarioTableBody.appendChild(tr);
       requestAnimationFrame(() => {
