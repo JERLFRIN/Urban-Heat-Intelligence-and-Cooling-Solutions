@@ -104,9 +104,9 @@ els.apiStatus.title = `Connected to ${API_BASE}`;
 
 function getRiskLevel(score) {
   const numericScore = Number(score) || 0;
-  if (numericScore >= 75) return { label: "Critical", cssClass: "risk-critical" };
-  if (numericScore >= 55) return { label: "High", cssClass: "risk-high" };
-  if (numericScore >= 30) return { label: "Moderate", cssClass: "risk-moderate" };
+  if (numericScore >= 70) return { label: "Critical", cssClass: "risk-critical" };
+  if (numericScore >= 56) return { label: "High", cssClass: "risk-high" };
+  if (numericScore >= 40) return { label: "Moderate", cssClass: "risk-moderate" };
   return { label: "Low", cssClass: "risk-low" };
 }
 
@@ -118,9 +118,9 @@ function setStatusState(state, text) {
 }
 
 function heatColor(score) {
-  if (score >= 75) return "#d62828";
-  if (score >= 55) return "#f77f00";
-  if (score >= 30) return "#fcbf49";
+  if (score >= 70) return "#d62828";
+  if (score >= 56) return "#f77f00";
+  if (score >= 40) return "#fcbf49";
   return "#2a9d8f";
 }
 
