@@ -1,60 +1,56 @@
 # HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
 
-**HeatLens BLR** is a feasibility-aware urban heat intelligence and cooling simulation platform focused on Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**). Rather than allowing unbounded or physically impossible intervention sliders, HeatLens BLR grounds simulations in real surface budgets, candidate parcels, and live-plus-cached weather telemetry.
+**HeatLens BLR** is a feasibility-aware urban heat intelligence and cooling simulation web platform. It starts with pre-loaded Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) and also lets users anywhere paste a **Google Maps link** to analyze a custom surrounding area—without relying on unrealistic "100% everywhere" cooling sliders or scraping Google Maps data.
 
 ---
 
-## Key Capabilities
+## What HeatLens BLR Does (MVP Scope — ~10–14 Days)
 
-- **Ward Heat Hotspot Mapping:** Visualize wards and heat-sensitive zones across Bengaluru on an interactive **Leaflet.js** + OpenStreetMap view using severity tiers (**Low** `< 40`, **Moderate** `40–55.9`, **High** `56–69.9`, **Critical** `>= 70`).
-- **Structural Cause Attribution:** Separate ambient weather conditions from physical heat drivers—**Building Mass**, **Road & Asphalt**, and **Green Deficit**—alongside `0–100` hotspot scores, Urban Heat Island (UHI) temperature uplift (`+°C`), sensitive facility counts (`schools_hospitals`), and tailored cooling actions.
-- **Feasibility-Capped What-If Simulator:** Cap **Tree Planting (`tree_pct`)**, **Cool Roofs (`cool_roof_pct`)**, and **Shade Structures (`shade_pct`)** to each ward's physical surface limits (non-building/non-carriageway pervious land, eligible roofs, and walkways/transit/frontage corridors) and surface blocked capacity clearly.
-- **Parcel-to-Slider Interactive Loop:** Drag a slider up to its ward ceiling to auto-select top-ranked candidate parcels (parks, verges, medians, eligible rooftops, walkways, transit stops), or click specific parcels directly on the map to recompute achievable cooling, diminishing returns, and electricity savings (`%`).
-- **Live Before vs. After Comparison:** Inspect baseline vs. simulated temperature (`°C`), temperature drop (`-°C`), updated hotspot score, estimated electricity savings (`%`), and map overlays showing selected parcels.
-- **Resilient Data Pipeline:** Use **WeatherAPI.com** behind a SQLite WAL TTL cache (`urban_heat.db`, e.g., `900s`) with `weather_history` fallback (and **Open-Meteo** for local/dev fallback), paired with pre-extracted static GeoJSON parcel files (`backend/data/*.geojson`) from **OpenStreetMap Overpass** and committed fallback data (`backend/data/pilot_zone.json`).
-
----
-
-## Target Users
-
-- **City Planners & Municipal Engineers:** Prioritize ward budgets across verified open spaces, medians, and eligible rooftops without proposing demolitions or roadway encroachments.
-- **Schools, Hospitals & Campuses:** Pinpoint nearby shade corridors, courtyard canopies, and cool-roof candidates protecting vulnerable groups.
-- **Community & Environmental Groups:** Support equitable cooling proposals with transparent feasibility ceilings, parcel counts, and measurable UHI deltas.
+- **Interactive Hotspot Map:** Displays a zoomable **Leaflet.js** + OpenStreetMap view color-coded by heat risk severity (**Low** `< 40`, **Moderate** `40–55.9`, **High** `56–69.9`, **Critical** `>= 70`), with pre-loaded Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, **Malleshwaram**) and clickable zones/parcels synced to the details and simulator panels.
+- **Custom-Area Analysis via Google Maps Link:** Lets users from anywhere search a place on Google Maps, copy the URL (full links or short share links like `maps.app.goo.gl/...`), and paste it into the web interface to extract coordinates or place text, build a local surrounding area/bounding box, fetch weather and OpenStreetMap Overpass features/parcels (without scraping Google Maps data), and show clear errors on invalid links or timeouts.
+- **Resilient Weather & Urban Feature Pipeline:** Fetches baseline weather (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`) via **WeatherAPI.com** behind a local SQLite TTL cache (`urban_heat.db`, e.g., `900s`) with history fallback (and **Open-Meteo** as a local/dev fallback), alongside static ward GeoJSON files (`backend/data/*.geojson`), committed fallback data (`backend/data/pilot_zone.json`), and OpenStreetMap Overpass data for `buildings`, `roads`, `green_spaces`, and `schools_hospitals` with safe handling for missing/zero values and UTF-8 BOM (`encoding="utf-8-sig"`).
+- **Hotspot Cause Diagnosis:** Computes a deterministic `0–100` hotspot score, Urban Heat Island (UHI) temperature uplift (`+°C`), driver percentage shares (such as **Building Mass**, **Road & Asphalt**, and **Green Deficit**), `schools_hospitals` counts, and tailored cooling recommendations.
+- **Feasibility-Capped What-If Simulator & Parcel Selection:** Constrains **Tree Planting (`tree_pct`)**, **Cool Roofs (`cool_roof_pct`)**, and **Shade Structures (`shade_pct`)** to physical surface caps derived from real land/surface budgets, surfaces blocked capacity, syncs slider limits with ranked candidate parcels (parks, verges, medians, eligible roofs, walkways, transit stops) and map parcel clicks, and applies diminishing returns without worsening temperature when cooling increases.
+- **Before vs. After & Scenario Comparison:** Shows baseline vs. simulated temperature (`°C`), temperature drop (`-°C`), baseline vs. updated hotspot score (`0–100`), estimated electricity savings (`%`), map overlays of selected parcels, and multi-scenario comparison (`POST /compare`).
 
 ---
 
-## Architecture Overview
+## Who Uses HeatLens BLR
 
-1. **Ingest & Cache (`fetch_data.py` + `urban_heat.db`):**
-   - Queries **WeatherAPI.com** with a SQLite TTL cache (`900s` default) and `weather_history` fallback so cloud deployments avoid shared-IP `429` limits and traffic bursts.
-   - Uses **Open-Meteo** as a local/dev fallback and reads pre-built static GeoJSON files (`backend/data/*.geojson`) plus `backend/data/pilot_zone.json` rather than querying Overpass live on public page loads.
-2. **Constrain & Score (`scoring.py`):**
-   - Computes ward-specific physical caps from land-use budgets and ranks candidate parcels by area, proximity to schools/hospitals, and encroachment risk.
-   - Calculates `0–100` hotspot scores, UHI uplift (`+°C`), driver shares, diminishing-returns cooling deltas (`-°C`), updated scores, and estimated electricity savings (`%`).
-3. **Select, Compare & Verify (FastAPI + Leaflet.js UI):**
-   - Serves REST endpoints via **FastAPI** + **Uvicorn** with **Pydantic** validation and `CORSMiddleware`.
-   - Syncs map parcel clicks, feasibility sliders, cause cards, and before/after comparisons in the web dashboard.
+- **City Planners & Municipal Engineers:** Compare ward heat drivers and test cooling mixes constrained by real open space, medians, and eligible rooftops rather than impossible demolitions.
+- **Schools, Hospitals & Campuses:** Identify nearby shade corridors, courtyard canopies, and cool-roof opportunities around sensitive facilities.
+- **Community & Environmental Groups:** Back neighborhood cooling proposals with transparent physical caps, parcel counts, and estimated temperature/energy reductions.
+- **General Users Anywhere:** Paste a Google Maps link for any location to inspect local heat stress, drivers, and feasible cooling options.
+
+---
+
+## Architecture & Data Flow
+
+1. **Ingest & Cache (`fetch_data.py` + `urban_heat.db`):** Fetches **WeatherAPI.com** data through a SQLite TTL cache (`900s` default) with history fallback (with **Open-Meteo** as a local/dev fallback), reads pre-built static GeoJSON files (`backend/data/*.geojson`) and `backend/data/pilot_zone.json`, and queries **OpenStreetMap Overpass** (with caching) when analyzing pasted Google Maps locations.
+2. **Constrain, Score & Simulate (`scoring.py`):** Computes area/ward physical ceilings, ranks candidate parcels by area, proximity to `schools_hospitals`, and encroachment risk, and calculates `0–100` hotspot scores, UHI `+°C` uplift, driver shares, diminishing-returns `-°C` cooling deltas, updated scores, and electricity savings (`%`).
+3. **API & Dashboard (FastAPI + Leaflet.js):** Serves REST endpoints with **Pydantic** validation and `CORSMiddleware`, connecting the Leaflet map, parcel picker, feasibility sliders, Google Maps link input, cause breakdown, and before/after comparison view.
 
 ---
 
 ## Tech Stack
 
-- **Backend & Data:** Python `3.10+` (`3.14.5` in primary dev environment), **FastAPI**, **Uvicorn**, **Pydantic**, **Pandas**, **Requests**, SQLite (`urban_heat.db`), and Python standard library (`json`, `pathlib`, `math`, `unittest`).
+- **Backend & Data:** Python `3.10+` (`3.14.5` in primary dev environment) in `.venv` with relative `pathlib.Path` paths and `encoding="utf-8-sig"`, **FastAPI**, **Uvicorn**, **Pydantic**, **Pandas**, **Requests**, SQLite (`urban_heat.db`), and standard library (`json`, `pathlib`, `math`, `unittest`).
 - **Testing:** `unittest` (`test_backend.py`), `pytest`, and `httpx`.
 - **Frontend:** HTML5, CSS3, vanilla JavaScript, and **Leaflet.js** + OpenStreetMap tiles.
 
 ---
 
-## Project Structure
+## Repository Structure
 
 ```text
 .
 ├── backend/
+│   ├── urban_heat.db            # Local SQLite cache for weather & lookup data
 │   └── data/
 │       ├── pilot_zone.json      # Committed baseline/fallback dataset (UTF-8 / BOM safe)
-│       └── *.geojson            # Build-time / offline candidate parcel datasets per ward
-├── fetch_data.py                # WeatherAPI / Open-Meteo / GeoJSON ingestion & SQLite caching
-├── scoring.py                   # Hotspot scoring, feasibility caps, parcel ranking & simulation
-├── test_backend.py              # Unit and API contract test suite
+│       └── *.geojson            # Static candidate parcel datasets for Bengaluru wards
+├── fetch_data.py                # WeatherAPI / Open-Meteo / Overpass / GeoJSON & Google link parsing
+├── scoring.py                   # Hotspot scoring, UHI uplift, feasibility caps, parcels & simulation
+├── test_backend.py              # Unit and API test suite
 ├── requirements.md              # Detailed functional, technical & acceptance requirements
-└── README.md                    # Project overview & setup guide
+└── README.md                    # Project overview, setup & usage documentation
