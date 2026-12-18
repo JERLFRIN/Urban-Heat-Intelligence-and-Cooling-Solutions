@@ -1,54 +1,60 @@
-# Tech Stack — Urban Heat Intelligence & Cooling Solutions
+# Tech Stack Specification: HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
 
-## At-a-Glance Summary
-
-| Layer / Area | Technology / Tool | Role in Project |
-| :--- | :--- | :--- |
-| **Workflow & Version Control** | Git, GitHub (`main`, `backend`, `frontend`, `sync-check`) | Parallel two-computer development, hourly/periodic integration syncs, and source control |
-| **Language & Runtime** | Python (`3.14.5` dev; `3.10+` target), `.venv` | Core backend logic, data processing, API server, and cross-device runtime |
-| **Backend API & Server** | FastAPI, Pydantic, Uvicorn (`:8000`) | REST endpoints (`/health`, `/zones`, `/simulate`, `/compare`), validation, and CORS |
-| **Data & Scoring** | Pandas, Requests, Python stdlib (`json`, `pathlib`, `math`, `unittest`), `pilot_zone.json` | Data fetching/inspection, zone normalization, UHI scoring, and cooling simulation |
-| **Testing** | `unittest`, `httpx` / `pytest` | Unit and API endpoint verification |
-| **Frontend & Mapping** | HTML5, CSS3, JavaScript, Leaflet.js + OSM Tiles, Live Server | Interactive heat map, cause breakdown cards, and cooling intervention sliders |
-| **Data Sources** | Open-Meteo API, OpenStreetMap Overpass API | Free baseline weather and urban feature data (plus optional Phase 2 sources) |
-| **Editor & AI Assistant** | Visual Studio Code, GitHub Copilot (Student) | Code editing, integrated terminal, and AI-assisted development |
+This document defines the locked, consistent technology stack for **HeatLens BLR** across the **~10–14 day MVP** and planned post-MVP evolution. Keep this stack consistent across code, tests, documentation, and deployment configurations unless a change is explicitly approved and recorded here.
 
 ---
 
-## 1. Architecture & Collaboration Workflow
-- **Parallel Multi-Computer Development:** Work is split across two machines using dedicated Git branches (`backend` for Computer 1, `frontend` for Computer 2) and `main` as the verified shared branch.
-- **Periodic Integration Syncs:** `backend` and `frontend` are merged and tested together on a temporary `sync-check` branch before promoting verified updates into `main` and syncing both branches back to `origin`.
-- **Free-First & Deterministic Design:** Built around free APIs/datasets and deterministic local scoring/simulation logic so demos and automated tests run reliably offline or under API rate limits[cite: 2, 4].
+## 1. Core Stack Summary
 
-## 2. Backend & Data Processing Stack
-- **Language & Runtime:** Python (`3.14.5` in the primary development environment; `3.10+` target for cross-device compatibility)[cite: 4].
-- **Environment & Dependency Management:** Python virtual environment (`.venv`) on Windows PowerShell, with a root `requirements.txt` for reproducible installation across machines (`Windows`, `macOS`, `Linux`)[cite: 4].
-- **Web API Framework:** **FastAPI** with Pydantic request/response models and `CORSMiddleware` enabled for browser/frontend communication (`GET /health`, `GET /zones`, `GET /zones/{zone_id}`, `POST /simulate`, `GET /simulate`, `POST /compare`)[cite: 4].
-- **ASGI Server:** **Uvicorn** (`uvicorn backend.api:app --reload` on `http://127.0.0.1:8000` during local development).
-- **Data, HTTP & Math Libraries:**
-  - **Pandas** for structured tabular inspection and dataset summaries[cite: 2, 4].
-  - **Requests** for querying external weather and map feature APIs (`backend/fetch_data.py`)[cite: 2, 4].
-  - **Python Standard Library (`json`, `pathlib`, `math`, `unittest`)** for UTF-8 JSON handling (`encoding="utf-8-sig"`), zone normalization, `0–100` hotspot scoring, diminishing-returns cooling simulation, and automated tests.
-- **Testing & Verification Dependencies:** `unittest` (standard library) alongside `httpx` / `pytest` for FastAPI `TestClient` endpoint verification.
-- **Baseline Local Dataset:** `backend/data/pilot_zone.json` storing pilot zone bounding box (`bbox`), baseline weather metrics, urban feature counts (`buildings`, `roads`, `green_spaces`, `schools_hospitals`), and source references[cite: 2, 5].
+| Layer | Selected Technology | Role in HeatLens BLR |
+| :--- | :--- | :--- |
+| **Runtime & Environment** | Python `3.10+` (`3.14.5` dev baseline) in `.venv` | Executes backend services, scoring/simulation logic, data pipelines, and tests. |
+| **Backend API Framework** | **FastAPI** + **Uvicorn** + **Pydantic** | Serves REST endpoints (`GET /health`, `GET /zones`, `GET /zones/{zone_id}`, `POST /simulate`, `GET /simulate`, `POST /compare`), validates payloads, and configures `CORSMiddleware`. |
+| **Data & Numeric Processing** | **Pandas** + Python standard library (`json`, `pathlib`, `math`, `unittest`) | Handles tabular/feature aggregations, parcel candidate processing, safe math (`NaN`/`Infinity` and zero guards), and BOM-safe (`utf-8-sig`) file loading. |
+| **Persistence & Caching** | **SQLite** (`backend/urban_heat.db`) + static **JSON / GeoJSON** (`backend/data/`) | Stores TTL-cached weather (`900s` default) and history fallbacks, plus cached custom-area lookups alongside static Bengaluru ward GeoJSONs and `pilot_zone.json`. |
+| **Weather & Geospatial Sources** | **WeatherAPI.com** (primary weather) + **Open-Meteo** (dev/fallback weather) + **OpenStreetMap Overpass** (features/parcels) + **Google Maps URL input** (location shortcut only) | Supplies baseline weather (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`), ward/custom-area features (`buildings`, `roads`, `green_spaces`, `schools_hospitals`), and coordinate/place resolution from pasted Google Maps links without scraping Google Maps data. |
+| **Frontend UI & Map** | **HTML5**, **CSS3**, **Vanilla JavaScript**, **Leaflet.js** + OpenStreetMap tiles | Renders severity-coded maps (`< 40` Low, `40–55.9` Moderate, `56–69.9` High, `>= 70` Critical), parcel overlays, feasibility sliders, Google Maps link input, cause breakdowns, and before/after comparisons. |
+| **Testing** | **`unittest`** (`test_backend.py`) + **`pytest`** + **`httpx`** | Runs unit tests on scoring, feasibility caps, parcel sync, caching, and link parsing, plus API integration tests against FastAPI routes. |
+| **Deployment Targets (Free Tiers)** | Frontend: **GitHub Pages**, **Vercel**, or **Netlify**; Backend: **Render**, **Railway**, or **Hugging Face Spaces** | Hosts the static frontend dashboard and Python/FastAPI backend service on free-tier platforms. |
 
-## 3. Frontend & Visualization Stack (Computer 2)
-- **Core Web Technologies:** HTML5, CSS3, and vanilla JavaScript (`index.html` / static frontend assets) for fast, zero-build-step execution across devices[cite: 3, 4].
-- **Interactive Mapping:** **Leaflet.js** + OpenStreetMap raster tiles for color-coded heat zones, clickable hotspot popups, and neighborhood bounding-box views[cite: 2, 4, 5].
-- **UI Controls & Charts:** Interactive simulation sliders (`+Tree Cover`, `Cool Roofs`, `Shade Structures`), cause-breakdown cards, and lightweight charts (e.g., Chart.js or native HTML/CSS comparison bars) for *Before vs. After* temperature and electricity-savings comparisons[cite: 2, 3, 4, 5].
-- **Local Serving:** VS Code **Live Server** (or Python `http.server`) connecting to the FastAPI backend at `http://127.0.0.1:8000`[cite: 3].
+---
 
-## 4. Data Sources & Optional Phase 2 Expansions
-- **Weather Data Source:** **Open-Meteo API** (`https://open-meteo.com/`) for ambient temperature (`temperature_c`), relative humidity (`relative_humidity_pct`), shortwave solar radiation (`shortwave_radiation_wm2`), and wind speed (`wind_speed_kmh`)[cite: 2, 4].
-- **Urban Feature Data Source:** **OpenStreetMap Overpass API / Turbo** (`https://overpass-turbo.eu/`) for buildings, road networks, green spaces, and sensitive facilities (`schools_hospitals`)[cite: 2, 4].
-- **Optional Future / Phase 2 Sources:** Google Earth Engine (`Landsat 8/9` thermal bands, `Sentinel-2` NDVI), USGS EarthExplorer, and OpenAQ ground-sensor readings (kept optional so core functionality remains self-contained and free)[cite: 2, 4].
+## 2. Layer-by-Layer Standards & Rules
 
-## 5. Developer Tools & Version Control
-- **Code Editor:** **Visual Studio Code** (with integrated terminal, `.venv` Python interpreter, and Live Server)[cite: 3].
-- **AI Coding Assistant:** **GitHub Copilot (Student)** for generating and refining backend logic, API endpoints, and test suites (with flexibility to use other tools such as Claude as needed).
-- **Version Control & Hosting:** **Git** and **GitHub** (`JERLFRIN/Urban-Heat-Intelligence-and-Cooling-Solutions`), enforcing UTF-8 without BOM across repository files.
+### Runtime, Paths & Encoding
+- **Virtual Environment:** Develop and run commands inside `.venv` on Python `3.10+` (matching the `3.14.5` primary development setup).
+- **File Paths:** Always construct file paths relative to project modules using `pathlib.Path` rather than fragile hardcoded drive/working-directory assumptions.
+- **Text & JSON Encoding:** Read and write JSON/GeoJSON/text files using UTF-8 with BOM tolerance (`encoding="utf-8-sig"`) where appropriate so files saved by Windows editors never fail parsing.
 
-## 6. Cross-Device Portability & Consistency Guardrails
-- **Single Source of Truth:** All hotspot scores (`0–100`), UHI temperature uplifts (`+°C`), cause-breakdown percentages, temperature drops (`-°C`), and estimated electricity savings (`%`) are computed in `backend/scoring.py` and served through `backend/api.py`[cite: 3, 4, 5].
-- **Machine-Independent Paths:** Application code uses relative `pathlib.Path` references rather than hardcoded local drive letters, keeps `backend/data/pilot_zone.json` committed for immediate offline runs after `git clone`, and excludes `.venv` and cache files via `.gitignore`.
-- **Deployment-Ready Architecture:** Designed to run locally on any machine with Python `3.10+` or deploy cleanly on free hosting tiers (such as GitHub Pages/Vercel/Netlify for frontend and Render/Railway/Hugging Face Spaces for backend)[cite: 4].
+### Backend & Simulation (`fetch_data.py`, `scoring.py`, API app)
+- **API & Validation:** Use **FastAPI** with **Pydantic** models for strict request/response schemas and `CORSMiddleware` for frontend connectivity.
+- **SQLite Caching:** Use SQLite (`backend/urban_heat.db`) with TTL expiration (`900s` default) and historical fallback for WeatherAPI calls, and cache custom bounding-box/Overpass results so repeated queries do not hit external rate limits.
+- **Numerical Guardrails:** Explicitly guard against `None`, missing keys, zero green space, zero `schools_hospitals`, `0 km/h` wind speed, division by zero, and `NaN` or `Infinity` values before serializing responses.
+- **Feasibility & Diminishing Returns:** Keep `tree_pct`, `cool_roof_pct`, and `shade_pct` bounded by physical caps and parcel selection, apply diminishing returns, and ensure cooling interventions never increase temperature above baseline.
+
+### Custom Area via Google Maps Link
+- **Input-Only Role:** Treat pasted Google Maps URLs (standard URLs with `@lat,lng` or `/place/...`, query parameters, or short share links like `maps.app.goo.gl/...`) strictly as a user location shortcut to obtain coordinates or a place query.
+- **No Scraping:** Never scrape, tile-rip, or extract proprietary map datasets from Google Maps; derive local features/parcels from open/licensed sources (**OpenStreetMap Overpass** and pre-loaded ward GeoJSON/fallback files) and weather from **WeatherAPI.com** / **Open-Meteo**.
+
+### Frontend (`Leaflet.js` + Vanilla JS/HTML/CSS)
+- **Lightweight & Dependency-Controlled:** Keep the frontend in clean HTML5, CSS3, and vanilla JavaScript with **Leaflet.js** and OpenStreetMap tiles—avoiding heavy frontend frameworks or build toolchains that slow down the ~10–14 day MVP.
+- **State Synchronization:** Keep map clicks, candidate parcel selections, feasibility-capped sliders, Google Maps link custom-area inputs, cause cards, and before/after simulation summaries synchronized.
+
+### Testing & Verification
+- **Single Source of Truth in Tests:** Maintain `test_backend.py` using `unittest` and compatible with `pytest` and `httpx` (FastAPI `TestClient` / `ASGITransport`), covering healthy/error status codes (`200`, `404`, validation/timeout cases), feasibility caps, parcel-to-slider sync, diminishing returns, caching, and link/custom-area handling.
+
+---
+
+## 3. Planned Post-MVP Additions (Do Not Block MVP)
+
+Once the ~10–14 day MVP is complete and verified, additional capabilities may be layered onto this same stack without replacing core components:
+- **Cost & Payback Calculations:** Rupee CapEx (`₹/m²` or `₹/unit`) and payback estimates in Python (`scoring.py` / API).
+- **Equity Weighting, Time-of-Day/Heatwave Modes & Exports:** Additional scoring dimensions, scenario modes, and CSV/JSON/printable outputs in the API and frontend.
+- **Phase 2 Remote Sensing & Air Data:** Optional ingestion from **Google Earth Engine** / **USGS EarthExplorer** (Landsat 8/9 thermal bands, Sentinel-2 NDVI) and **OpenAQ** ground stations.
+
+---
+
+## 4. Stack Change Policy
+
+- **Default Rule:** Do not swap FastAPI, SQLite, Leaflet.js, OpenStreetMap/Overpass, WeatherAPI/Open-Meteo, or `unittest`/`pytest` mid-MVP unless a technical blocker prevents delivery.
+- **If a Change Is Needed:** Document the reason, trade-offs, and affected files/tests here before updating code or specs.
