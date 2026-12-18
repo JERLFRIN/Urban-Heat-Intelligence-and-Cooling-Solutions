@@ -1,86 +1,60 @@
 # HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
 
-An interactive urban heat monitoring and cooling simulation dashboard for Bengaluru wards. It pairs live weather data cached in SQLite with a Leaflet.js map, local heat-driver breakdowns, cooling intervention sliders, and side-by-side scenario comparisons for city planners, schools, hospitals, and communities.
+**HeatLens BLR** is a feasibility-aware urban heat intelligence and cooling simulation platform focused on Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**). Rather than allowing unbounded or physically impossible intervention sliders, HeatLens BLR grounds simulations in real surface budgets, candidate parcels, and live-plus-cached weather telemetry.
 
 ---
 
-## Live Deployment
+## Key Capabilities
 
-| Service | URL | Notes |
-| :--- | :--- | :--- |
-| **Live Dashboard** | [https://heatlens-ui-team-six.onrender.com/?api=https://430275d760620f.app.lhr.life](https://heatlens-ui-team-six.onrender.com/?api=https://430275d760620f.app.lhr.life) | Connects the Render static frontend to the tunneled local FastAPI backend for live Open-Meteo data |
-| **Backend API Health** | [https://430275d760620f.app.lhr.life/health](https://430275d760620f.app.lhr.life/health) | Returns service status, cached zone count, and cache timestamp |
-
-> **Browser & Tunnel Notes:**
-> * **Local Tunnel Session:** The `https://430275d760620f.app.lhr.life` URL is backed by a local `localhost.run` tunnel—keep your local FastAPI backend and tunnel terminal running (and your laptop awake) while using or sharing the live link.
-> * **Render Fallback Note:** If you switch `?api=` back to `https://heatlens-blr.onrender.com`, Render's free backend can spin down after ~15 minutes of inactivity (~30–60s cold start) and may fall back to cached data when Open-Meteo rate-limits Render's shared IP.
-> * **Brave Browser:** If Brave Shields blocks cross-origin requests and shows an **Offline** badge, toggle **Shields DOWN** for the site and refresh.
+- **Ward Heat Hotspot Mapping:** Visualize wards and heat-sensitive zones across Bengaluru on an interactive **Leaflet.js** + OpenStreetMap view using severity tiers (**Low** `< 40`, **Moderate** `40–55.9`, **High** `56–69.9`, **Critical** `>= 70`).
+- **Structural Cause Attribution:** Separate ambient weather conditions from physical heat drivers—**Building Mass**, **Road & Asphalt**, and **Green Deficit**—alongside `0–100` hotspot scores, Urban Heat Island (UHI) temperature uplift (`+°C`), sensitive facility counts (`schools_hospitals`), and tailored cooling actions.
+- **Feasibility-Capped What-If Simulator:** Cap **Tree Planting (`tree_pct`)**, **Cool Roofs (`cool_roof_pct`)**, and **Shade Structures (`shade_pct`)** to each ward's physical surface limits (non-building/non-carriageway pervious land, eligible roofs, and walkways/transit/frontage corridors) and surface blocked capacity clearly.
+- **Parcel-to-Slider Interactive Loop:** Drag a slider up to its ward ceiling to auto-select top-ranked candidate parcels (parks, verges, medians, eligible rooftops, walkways, transit stops), or click specific parcels directly on the map to recompute achievable cooling, diminishing returns, and electricity savings (`%`).
+- **Live Before vs. After Comparison:** Inspect baseline vs. simulated temperature (`°C`), temperature drop (`-°C`), updated hotspot score, estimated electricity savings (`%`), and map overlays showing selected parcels.
+- **Resilient Data Pipeline:** Use **WeatherAPI.com** behind a SQLite WAL TTL cache (`urban_heat.db`, e.g., `900s`) with `weather_history` fallback (and **Open-Meteo** for local/dev fallback), paired with pre-extracted static GeoJSON parcel files (`backend/data/*.geojson`) from **OpenStreetMap Overpass** and committed fallback data (`backend/data/pilot_zone.json`).
 
 ---
 
-## Problem Statement & Core Capabilities
+## Target Users
 
-Urban neighborhoods experience elevated local temperatures due to dense building mass, heat-retaining road/asphalt surfaces, and limited tree canopy. **HeatLens BLR** helps evaluate where heat risk is highest and how targeted cooling measures perform:
-
-- **Ward Heat Monitoring:** Tracks Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) using Open-Meteo weather data with SQLite WAL caching.
-- **Interactive Hotspot Map:** Visualizes ward risk on a Leaflet.js map with a floating severity legend:
-  - **Low:** `< 40`
-  - **Moderate:** `40 – 55.9`
-  - **High:** `56 – 69.9`
-  - **Critical:** `>= 70`
-- **Hotspot Cause Breakdown:** Highlights primary heat contributors (**Building Mass**, **Road & Asphalt**, and **Green Deficit**) for the selected zone.
-- **Cooling Intervention Simulator:** Simulates **+Tree Cover**, **Cool Roofs**, and **Shade Structures** with diminishing returns to estimate temperature drops and cooling impact.
-- **Cooling Scenario Comparison:** Compares cooling presets and pinned scenarios side by side below the ward overview table.
+- **City Planners & Municipal Engineers:** Prioritize ward budgets across verified open spaces, medians, and eligible rooftops without proposing demolitions or roadway encroachments.
+- **Schools, Hospitals & Campuses:** Pinpoint nearby shade corridors, courtyard canopies, and cool-roof candidates protecting vulnerable groups.
+- **Community & Environmental Groups:** Support equitable cooling proposals with transparent feasibility ceilings, parcel counts, and measurable UHI deltas.
 
 ---
 
-## Team
+## Architecture Overview
 
-| Member | Focus Area | Responsibilities |
-| :--- | :--- | :--- |
-| **Jerlfrin J G** | Backend & Scoring | UHI scoring, cooling simulation, zone/baseline data handling, FastAPI endpoints, and backend tests |
-| **Gunti Aswini** | Frontend & Map | Leaflet.js heat map, zone views, and UI layout |
-| **Tejaswini Chunduri** | Frontend & Simulator | Cooling sliders, cause cards, and before/after comparisons |
-
----
-
-## Branches & Workflow
-
-| Branch | Purpose |
-| :--- | :--- |
-| **`sdd-specs`** | Active branch holding SDD specs (`spec/`), full-stack implementation, and live Render deployment source |
-| **`main`** | Baseline repository branch |
-
-*(Earlier feature and prototype branches—`backend`, `frontend`, and `sdd-prototype`—have been consolidated and cleaned up.)*
+1. **Ingest & Cache (`fetch_data.py` + `urban_heat.db`):**
+   - Queries **WeatherAPI.com** with a SQLite TTL cache (`900s` default) and `weather_history` fallback so cloud deployments avoid shared-IP `429` limits and traffic bursts.
+   - Uses **Open-Meteo** as a local/dev fallback and reads pre-built static GeoJSON files (`backend/data/*.geojson`) plus `backend/data/pilot_zone.json` rather than querying Overpass live on public page loads.
+2. **Constrain & Score (`scoring.py`):**
+   - Computes ward-specific physical caps from land-use budgets and ranks candidate parcels by area, proximity to schools/hospitals, and encroachment risk.
+   - Calculates `0–100` hotspot scores, UHI uplift (`+°C`), driver shares, diminishing-returns cooling deltas (`-°C`), updated scores, and estimated electricity savings (`%`).
+3. **Select, Compare & Verify (FastAPI + Leaflet.js UI):**
+   - Serves REST endpoints via **FastAPI** + **Uvicorn** with **Pydantic** validation and `CORSMiddleware`.
+   - Syncs map parcel clicks, feasibility sliders, cause cards, and before/after comparisons in the web dashboard.
 
 ---
 
-## Repository Structure
+## Tech Stack
 
-| Path | Description |
-| :--- | :--- |
-| `README.md` | Project overview, live links, team roles, architecture, and setup guide |
-| `DEPLOYMENT_AND_TESTING.md` | Deployment and testing notes |
-| `Procfile` / `render.yaml` | Process and Render service deployment configuration |
-| `requirements.txt` | Python dependencies for the backend service |
-| `techstack.md` | Technology stack, tools, and portability guardrails |
-| `requirements.md` | Functional and technical requirements |
-| `datasets.md` | Weather, map, and geospatial data sources |
-| `topic-analysis.md` | Problem context, target users, and core features |
-| `spec/` | Specification-driven development docs (`01-system-overview.md` through `06-frontend-and-acceptance.md`) |
-| `backend/` | FastAPI app (`api.py`), scoring/simulation engine (`scoring.py`), weather fetch helper (`fetch_data.py`), dataset viewer (`view_dataset.py`), unit tests (`test_backend.py`), and baseline data (`data/pilot_zone.json`) |
-| `sdd_ui/` | Static web frontend (`index.html`, `app.js`, `styles.css`) |
+- **Backend & Data:** Python `3.10+` (`3.14.5` in primary dev environment), **FastAPI**, **Uvicorn**, **Pydantic**, **Pandas**, **Requests**, SQLite (`urban_heat.db`), and Python standard library (`json`, `pathlib`, `math`, `unittest`).
+- **Testing:** `unittest` (`test_backend.py`), `pytest`, and `httpx`.
+- **Frontend:** HTML5, CSS3, vanilla JavaScript, and **Leaflet.js** + OpenStreetMap tiles.
 
 ---
 
-## Running Locally
+## Project Structure
 
-### 1. Start the Backend (FastAPI + Uvicorn)
-From the repository root in PowerShell:
-
-```powershell
-cd D:\Urban-Heat-Intelligence-and-Cooling-Solutions
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-$env:PYTHONPATH = "."
-uvicorn backend.api:app --reload --host 127.0.0.1 --port 8000
+```text
+.
+├── backend/
+│   └── data/
+│       ├── pilot_zone.json      # Committed baseline/fallback dataset (UTF-8 / BOM safe)
+│       └── *.geojson            # Build-time / offline candidate parcel datasets per ward
+├── fetch_data.py                # WeatherAPI / Open-Meteo / GeoJSON ingestion & SQLite caching
+├── scoring.py                   # Hotspot scoring, feasibility caps, parcel ranking & simulation
+├── test_backend.py              # Unit and API contract test suite
+├── requirements.md              # Detailed functional, technical & acceptance requirements
+└── README.md                    # Project overview & setup guide
