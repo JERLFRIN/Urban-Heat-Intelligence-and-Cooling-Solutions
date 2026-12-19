@@ -1,65 +1,81 @@
 # Topic Analysis: HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
 
-## 1. Domain & Problem Space
+## 1. Domain & Problem Statement
 
-Urban areas absorb and retain more heat than surrounding rural or vegetated areas—a phenomenon known as the **Urban Heat Island (UHI)** effect. Dense building mass, dark asphalt road networks, low-albedo roofs, and insufficient tree canopy trap incoming solar radiation during the day and release stored heat slowly after sunset.
+Rapid urbanization increases surface heat absorption and retention across city neighborhoods, intensifying the **Urban Heat Island (UHI)** effect. Dense building clusters, dark asphalt streets, heat-retaining rooftops, and scarce vegetative canopy elevate daytime and evening temperatures above surrounding cooler areas.
 
-In rapidly growing Indian cities such as Bengaluru, high building density, commercial/residential cooling loads, and changing land cover intensify daytime and evening heat stress. Vulnerable groups—including children near schools, patients and staff around hospitals, elderly residents, outdoor workers, and lower-income households with limited mechanical cooling—bear disproportionate health and economic impacts.
+In cities like Bengaluru—and across urban locations users inspect—high heat exposure affects residents, outdoor workers, commuters, and sensitive institutions such as schools and hospitals. However, many heat mapping tools and cooling simulators fall short in practical planning:
 
-### Core Gaps in Conventional Heat Dashboards & Simulators
-1. **Unconstrained "100% Fix" Sliders:** Basic what-if tools often let users drag tree cover, cool roofs, or shade sliders to `100%` across an entire ward or neighborhood, implicitly assuming building demolition, planting on active carriageways, or placing interventions on ineligible surfaces.
-2. **Lack of Parcel-Level Grounding:** Abstract percentage sliders do not show *where* on the ground trees, cool roofs, or shade structures can actually go or which candidate parcels are being selected.
-3. **Rigid Ward-Only Scope vs. Real User Needs:** Pre-loaded city wards (such as **Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) provide fast, deterministic baselines, but real users also want to inspect a specific neighborhood, campus, or street they find on Google Maps.
-4. **External API Fragility on Free/Shared Hosting:** Live weather and geospatial APIs can experience rate limits (`429`), transient timeouts, or variable response times when hit repeatedly by multiple users.
-
----
-
-## 2. Project Concept & Solution Design (HeatLens BLR)
-
-**HeatLens BLR** addresses these gaps through a **feasibility-aware urban heat intelligence and cooling simulation platform** built around three core ideas:
-
-1. **Diagnose Before Prescribing:** Quantify heat risk on a `0–100` hotspot scale with severity tiers (**Low** `< 40`, **Moderate** `40–55.9`, **High** `56–69.9`, **Critical** `>= 70`), calculate UHI temperature uplift (`+°C`), and attribute heat stress to structural and environmental drivers (**Building Mass**, **Road & Asphalt**, **Green Deficit**, and weather/solar exposure) alongside nearby `schools_hospitals` counts.
-2. **Enforce Physical Surface Ceilings & Candidate Parcels:** Bound **Tree Planting (`tree_pct`)**, **Cool Roofs (`cool_roof_pct`)**, and **Shade Structures (`shade_pct`)** by realistic surface budgets and ranked candidate parcels (parks, verges, medians, eligible roofs, walkways, transit stops, and sensitive frontages), explicitly reporting blocked or unfeasible capacity.
-3. **Bridge Pre-Loaded Wards & Pasted Google Maps Links:** Combine fast, deterministic data for Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) with a custom-area workflow where users paste a Google Maps URL (full or short share link) to resolve coordinates/place text and analyze a local bounding box using open geospatial and cached weather sources—without scraping Google Maps data.
+1. **Unrealistic "100% Everywhere" Cooling Sliders:** Simulators that let users push tree cover, cool roofs, or shade sliders to `100%` ignore physical ground limits, existing buildings, active roadways, and open-space availability.
+2. **Missing Parcel-Level & Feasibility Grounding:** Without linking cooling percentages to real candidate parcels and surface ceilings, users cannot see what is physically achievable or what capacity is blocked.
+3. **Rigid Ward-Only Scope vs. Real Place Discovery:** Pre-loaded Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) provide immediate baseline coverage, but users also want to examine a specific spot they open on Google Maps.
+4. **Over-Simplified Single Numbers & Localhost-Only Setups:** Presenting rigid point estimates without feature-driven uncertainty ranges can overstate precision, while running only on `localhost` limits access across phones, tablets, and other devices.
 
 ---
 
-## 3. Target Personas & Use Cases
+## 2. Project Vision & Core Capabilities (HeatLens BLR)
 
-| User Group | Primary Needs | How HeatLens BLR Helps |
+**HeatLens BLR** is a feasibility-aware urban heat intelligence and cooling simulation platform built to run publicly across devices using live weather and open geospatial data, starting with a backend-first build and followed by an animated frontend.
+
+### Key Capabilities
+- **Interactive Heat Risk Map & Tiers:** Uses **Leaflet.js** and OpenStreetMap tiles to display areas color-coded into four heat risk severity tiers:
+  - **Low:** `< 40`
+  - **Moderate:** `40–55.9`
+  - **High:** `56–69.9`
+  - **Critical:** `>= 70`
+  Covers pre-loaded Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, and **Malleshwaram**) alongside custom areas.
+- **Custom `2 km × 2 km` Area Analysis via Pasted Google Maps Links:** Users paste a Google Maps URL (standard link or short share link such as `maps.app.goo.gl/...`) to extract explicit coordinates or `q=` / `place=` text (following redirects when required without scraping Google Maps data), define a **`2 km × 2 km`** surrounding area (`±1 km` around the resolved point), fetch live **OpenStreetMap Overpass** features (`buildings`, `roads`, `green_spaces`, `schools_hospitals`) and live weather, and receive clear error messages on invalid/ambiguous links or timeouts. A GUI **"Open Google Maps"** button (`target="_blank" rel="noopener noreferrer"`) sits next to the link paste box in the UI so users can open Google Maps in a new tab.
+- **Live Weather & Spatial Pipeline:** Fetches live weather metrics (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`) via **WeatherAPI.com** (with **Open-Meteo** available as a local/dev fallback) and live OSM Overpass features for `2 km × 2 km` custom areas, while auto-initializing SQLite tables on startup if starting fresh or restarting.
+- **Hotspot Cause Diagnosis:** Calculates a `0–100` hotspot score, UHI temperature uplift (`+°C`), percentage shares for heat drivers (**Building Mass**, **Road & Asphalt**, **Green Deficit**, plus weather/solar factors), `schools_hospitals` counts, and tailored cooling recommendations.
+- **Feasibility-Capped Simulation, Parcel Sync & Feature-Driven Ranges:** Enforces physical surface caps on **Tree Planting (`tree_pct`)**, **Cool Roofs (`cool_roof_pct`)**, and **Shade Structures (`shade_pct`)**, reports blocked capacity, syncs sliders with ranked candidate parcels and map clicks, applies diminishing returns without worsening temperature, and provides a **feature-driven low–high range** calculated from that area's actual features, weather/solar/wind conditions, feasibility limits, and selected interventions rather than fixed ranges.
+- **Before vs. After & Scenario Comparison:** Compares baseline vs. simulated temperature (`°C`), temperature drop (`-°C`) with its feature-driven range, baseline vs. updated hotspot score (`0–100`), estimated electricity savings (`%`) with its range, selected parcel overlays, and multi-scenario comparisons (`POST /compare`).
+- **Public Multi-Device Access & Phased Frontend:** Hosted publicly (frontend + backend with CORS enabled) so it works on any device rather than `localhost` alone. The initial placeholder `index.html` is removed while building the backend first, followed by a new animated frontend featuring a **flying weather-resembling structure** that transitions into the main workspace when clicked or scrolled down.
+
+---
+
+## 3. Target Users & Scenarios
+
+| User / Stakeholder | Goal | How HeatLens BLR Supports Them |
 | :--- | :--- | :--- |
-| **City Planners & Municipal Engineers** | Compare ward heat drivers and allocate cooling budgets across realistic spaces without demolitions or traffic disruptions. | Displays ward hotspot scores, driver shares, feasibility caps, ranked parcels, and before/after temperature and electricity-savings estimates. |
-| **Schools, Hospitals & Campuses** | Protect heat-sensitive populations and outdoor/entry paths near high-exposure facilities. | Highlights `schools_hospitals` counts, nearby shade/canopy/roof candidates, and localized cooling impacts. |
-| **Community & Environmental Groups** | Advocate for equitable, evidence-backed neighborhood cooling interventions. | Provides transparent physical feasibility limits, parcel selection counts, blocked capacity metrics, and scenario comparisons (`POST /compare`). |
-| **General Users Anywhere** | Evaluate heat conditions and cooling possibilities for a specific place they already found on Google Maps. | Accepts pasted Google Maps links to define a local analysis area, fetch cached/live weather and OSM features, and run what-if simulations. |
+| **Urban Planners & Engineers** | Evaluate heat drivers and feasible cooling mixes for wards or `2 km × 2 km` areas. | Provides hotspot scores, driver shares, physical caps, blocked capacity, parcel rankings, before/after metrics, and feature-driven ranges. |
+| **Schools, Hospitals & Institutions** | Assess heat exposure near sensitive facilities and identify feasible cooling options. | Surfaces `schools_hospitals` counts and nearby canopy, cool-roof, and shade possibilities. |
+| **Community & Civic Advocates** | Ground neighborhood cooling proposals in realistic constraints and live conditions. | Offers transparent feasibility ceilings, scenario comparisons (`POST /compare`), and non-scraping link-based area checks. |
+| **Public Users on Any Device** | Check local heat stress and test cooling ideas from phone, tablet, or desktop. | Provides a public web deployment, an **"Open Google Maps"** button opening in a new tab, paste-link custom area analysis, and an animated landing-to-workspace experience. |
 
 ---
 
-## 4. Technical & Architectural Themes
+## 4. Architectural & Design Decisions
 
-### Data Ingestion, Caching & Fallback Strategy
-- **Weather Telemetry:** Uses **WeatherAPI.com** for baseline weather metrics (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`) behind a SQLite TTL cache (`urban_heat.db`, e.g., `900s`) with history fallback to mitigate shared-IP rate limits (`429`), while keeping **Open-Meteo** as a local/dev fallback.
-- **Spatial & Parcel Data:** Pairs pre-built ward GeoJSON files (`backend/data/*.geojson`) and committed baseline fallback data (`backend/data/pilot_zone.json`) with **OpenStreetMap Overpass** lookups (with caching) for custom areas to extract `buildings`, `roads`, `green_spaces`, and `schools_hospitals`.
-- **Reliability & Hygiene:** Uses relative `pathlib.Path` paths, `encoding="utf-8-sig"` BOM tolerance, guards against zero/missing values and `NaN`/`Infinity`, and surfaces clear errors on bad links or upstream timeouts.
+### 1. `2 km × 2 km` Custom Area Lookup (Speed-Focused, Targeted Queries)
+- Custom locations resolved from Google Maps links span a **`2 km × 2 km`** area (`±1 km` around the resolved location).
+- To keep custom queries as fast as possible without multi-mirror loops or heavy fallback chains, Overpass queries target only the needed tags (`buildings`, `roads`, `green_spaces`, `schools_hospitals`) with compact output, a reused `requests.Session`, and a clear timeout.
 
-### Feasibility, Scoring & Diminishing-Returns Modeling
-- **Physical Caps & Parcel Ranking:** Computes ceiling percentages from land/surface constraints, reports blocked capacity, ranks candidate parcels by area, proximity to `schools_hospitals`, and encroachment risk, and synchronizes slider limits with parcel selection and map clicks.
-- **Diminishing Returns:** Models tapering marginal cooling as intervention coverage grows, ensuring adding cooling never worsens simulated temperature and outputting before/after `°C`, `-°C` drop, updated `0–100` score, and estimated electricity savings (`%`).
+### 2. Google Maps Link Input + GUI New-Tab Button (No Scraping)
+- Google Maps URLs are used solely as location input/routing shortcuts—never scraped for Google Maps data.
+- The backend extracts explicit coordinates or `q=` / `place=` text (following redirects when needed) and returns clear, descriptive error messages when a link lacks usable location info, cannot be resolved, or times out.
+- In the UI, a GUI **"Open Google Maps"** button (`target="_blank" rel="noopener noreferrer"`) sits right next to the paste input so users can open Google Maps in a new tab, copy a link, and paste it into HeatLens BLR.
 
-### Application Layer & Delivery
-- **Backend API:** **FastAPI** + **Uvicorn** with **Pydantic** validation and `CORSMiddleware` across `GET /health`, `GET /zones`, `GET /zones/{zone_id}`, `POST /simulate`, `GET /simulate`, and `POST /compare`, verified via `test_backend.py` (`unittest` / `pytest` / `httpx`).
-- **Frontend UI:** HTML5, CSS3, vanilla JavaScript, and **Leaflet.js** + OpenStreetMap tiles for color-coded heat zones, parcel overlays, sliders, cause cards, link input, and before/after comparisons.
-- **Deployment Targets:** Designed to run locally in a Python `3.10+` `.venv` (e.g., `3.14.5`) and deploy on free-tier hosting (GitHub Pages, Vercel, or Netlify for frontend; Render, Railway, or Hugging Face Spaces for backend).
+### 3. Feature-Driven Low–High Ranges (No Fixed Ranges)
+- Alongside primary estimates for temperature drop (`-°C`) and electricity savings (`%`), `scoring.py` computes a **feature-driven low–high range** shaped by the specific area's actual features and conditions (such as building density, road density, green space share, wind speed, solar radiation, humidity, feasibility ceilings, and selected parcels/levers) rather than hardcoded static intervals.
+- All cooling calculations preserve diminishing returns and ensure cooling interventions never raise simulated temperature above baseline.
+
+### 4. Public Multi-Device Hosting, Live Data & SQLite Auto-Init
+- Deployed publicly across devices (hosted frontend + hosted backend with `CORSMiddleware`) rather than staying restricted to `localhost`.
+- Uses **live actual data** (**WeatherAPI.com** for weather, with **Open-Meteo** available as a local/dev fallback, and **OpenStreetMap Overpass** for `2 km × 2 km` custom features) while auto-initializing SQLite tables on startup if `urban_heat.db` is missing or empty on a fresh/restarted environment.
+
+### 5. Backend-First Workflow & Animated Frontend After Core Build
+- Removes the placeholder `index.html` upfront so development focuses cleanly on the backend (`fetch_data.py`, `scoring.py`, FastAPI endpoints, and `test_backend.py`).
+- Once the backend is ready, builds a new animated frontend featuring a **flying weather-resembling structure** that transitions into the main workspace when the user clicks or scrolls down.
 
 ---
 
-## 5. Scope Boundaries, Risks & Evolution
+## 5. Risks, Trade-Offs & Scope Boundaries
 
-### MVP Scope (~10–14 Days) vs. Later Upgrades
-- **In MVP:** Interactive Leaflet map, pre-loaded Bengaluru wards, pasted Google Maps link custom-area lookup, SQLite TTL weather caching + OSM/GeoJSON/fallback data, `0–100` hotspot scoring and UHI `+°C` / driver attribution, feasibility-capped `tree_pct` / `cool_roof_pct` / `shade_pct` simulation with parcel sync and diminishing returns, before/after comparison, scenario comparison, and automated backend tests.
-- **Deferred Beyond MVP:** Rupee CapEx/payback estimation (`₹/m²` or `₹/unit`), equity/vulnerability weighting, time-of-day/heatwave modes, one-click CSV/JSON/printable exports, and Phase 2 satellite (Landsat 8/9, Sentinel-2 via Google Earth Engine / USGS EarthExplorer) and ground-sensor (OpenAQ) integrations.
+### Key Trade-Offs & Risks
+- **`2 km × 2 km` Coverage vs. Overpass Response Time:** A `2 km × 2 km` box covers a substantial urban area, which provides richer local context than a tiny spot but can still experience occasional latency or rate limits (`429`) on public Overpass endpoints during peak traffic.
+- **Live Data Dependency on Free/Shared Tiers:** Relying on live external APIs and public cloud free tiers keeps data current and publicly accessible on every device, but requires clear error messages, timeout handling, and auto-initialized SQLite tables across restarts.
+- **Google Maps Link Variations:** Shortened links, search queries, or bare links without coordinates or clear place text can fail resolution, so explicit error feedback and the **"Open Google Maps"** button help guide users cleanly.
 
-### Key Technical Risks to Monitor
-- **Google Maps URL Variations:** Links may contain `@lat,lng`, query parameters, place slugs, or short redirects (`maps.app.goo.gl/...`)—requiring layered parsing, geocoding fallback, and graceful validation messages when coordinates cannot be resolved.
-- **Overpass Latency & Rate Limits on Custom Areas:** Live Overpass queries for arbitrary pasted locations can be slower or throttled compared to pre-built ward GeoJSONs—making local SQLite caching, bounded search radii, and fallback handling essential.
-- **Physical Realism of Cooling Estimates:** Simplified empirical/diminishing-returns models provide planning estimates rather than full microclimate CFD simulations, so documentation and UI labels should frame outputs as feasibility-bounded planning estimates.
+### MVP vs. Post-MVP Scope
+- **In ~10–14 Day MVP:** Pre-loaded Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, **Malleshwaram**), custom `2 km × 2 km` area lookup from pasted Google Maps links + **"Open Google Maps"** button, live weather/Overpass data with SQLite auto-init, `0–100` hotspot score / UHI `+°C` / driver shares / `schools_hospitals` count, feasibility-capped simulation with parcel sync, diminishing returns, feature-driven low–high ranges, before/after & `POST /compare` views, public deployment, and the animated frontend after backend completion.
+- **Post-MVP / Phase 2:** CapEx (`₹/m²` or `₹/unit`) and payback estimates, equity/vulnerability weighting, time-of-day/heatwave modes, one-click CSV/JSON/printable exports, and satellite (Landsat 8/9, Sentinel-2 via Google Earth Engine / USGS EarthExplorer) plus **OpenAQ** data.
