@@ -1,27 +1,43 @@
-# 02 — Data Schema, Ingestion & Normalization Specification
+# Spec 02: Hotspot Scoring, Feasibility Caps, Parcel Sync & Feature-Driven Ranges (`scoring.py`)
 
-## 2.1 Primary Data Source
-- **Default Dataset:** `backend/data/pilot_zone.json`
-- **Encoding Rule:** Always read JSON files with `encoding="utf-8-sig"` so a leading UTF-8 BOM (`\ufeff`) never causes a `JSONDecodeError`.
+## 1. Purpose
+Define deterministic hotspot diagnostics, physical cooling ceilings, candidate parcel ranking and slider synchronization, diminishing-returns cooling math, and feature-driven low–high ranges.
 
-## 2.2 Raw Schema Structure
-A zone record represents a geographic ward/area and its baseline weather and urban features:
-- `zone_name` (`string`): Display name of the zone (e.g., `"Pilot Ward Zone 1"`).
-- `bbox` (`object`): Geographic bounds with numeric `south`, `west`, `north`, and `east` coordinates (decimal degrees).
-- `baseline_weather` (`object`):
-  - `temperature_c` (`number`): Baseline ambient air temperature in `°C`.
-  - `relative_humidity_pct` (`number`): Relative humidity percentage (`0–100`).
-  - `shortwave_radiation_wm2` (`number`): Shortwave solar radiation in `W/m²`.
-  - `wind_speed_kmh` (`number`): Wind speed in `km/h`.
-- `urban_features` (`object`):
-  - `buildings` (`integer`, `>= 0`): Count of building features in the zone.
-  - `roads` (`integer`, `>= 0`): Count of road network features in the zone.
-  - `green_spaces` (`integer`, `>= 0`): Count of green spaces (parks, grass, wooded areas) in the zone.
-  - `schools_hospitals` (`integer`, `>= 0`): Count of sensitive facilities (schools, hospitals) in the zone.
-- `data_sources` (`object`, optional): Provenance metadata and reference URLs (e.g., Open-Meteo, Overpass).
+## 2. Hotspot Score, Severity Tiers & UHI Uplift
+- Compute a deterministic **`0–100` hotspot score** from urban features (`buildings`, `roads`, `green_spaces`, `schools_hospitals`) and live weather (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`).
+- Classify into four exact severity tiers:
+  - **Low:** `< 40`
+  - **Moderate:** `40–55.9`
+  - **High:** `56–69.9`
+  - **Critical:** `>= 70`
+- Compute **Urban Heat Island (UHI) temperature uplift (`+°C`)**.
+- Compute percentage shares for heat drivers—explicitly including **Building Mass**, **Road & Asphalt**, and **Green Deficit**, along with weather/solar contributions—summing to `100%` within standard rounding tolerance (`±0.1%` or exact normalized sum).
+- Return `schools_hospitals` count and tailored cooling recommendations based on dominant heat drivers.
 
-## 2.3 Normalization Rules & Edge Cases
-- **Input Shapes:** `load_zones()` must accept a single zone dictionary, a list of zone dictionaries, or a wrapper dictionary containing a `"zones"` list.
-- **Deterministic `zone_id`:** Generate a clean lowercase slug from `zone_name` (e.g., `"pilot-ward-zone-1"`), falling back to `"zone-1"`, `"zone-2"`, etc., and ensuring uniqueness if multiple zones share a name.
-- **Computed `center`:** Compute `{"lat": (south + north) / 2.0, "lon": (west + east) / 2.0}` when `bbox` bounds are present.
-- **Safe Defaults & Zero-Division Guards:** Coerce missing or invalid numeric values to safe defaults, clamp negative counts/speeds/radiation to `0` or `0.0`, and never divide by zero when `green_spaces == 0` or total feature counts equal `0`.
+## 3. Cooling Levers, Physical Feasibility Caps & Blocked Capacity
+- Three cooling levers:
+  - **Tree Planting (`tree_pct`)**
+  - **Cool Roofs (`cool_roof_pct`)**
+  - **Shade Structures (`shade_pct`)**
+- Compute physical surface ceilings from real area/land constraints:
+  - `tree_pct` ceiling from available non-building, non-carriageway pervious land and canopy allowance.
+  - `cool_roof_pct` ceiling from eligible roof area.
+  - `shade_pct` ceiling from walkways, transit stops, and frontages.
+- Clamp or cap requested percentages to feasible ceilings and explicitly report **blocked capacity** (requested/unconstrained capacity above the physical cap).
+
+## 4. Candidate Parcels & Two-Way Synchronization
+- Score and rank candidate parcels (such as parks, verges, medians, eligible roofs, walkways, and transit stops) using:
+  1. **Parcel area**
+  2. **Proximity to `schools_hospitals`**
+  3. **Encroachment risk**
+- **Slider -> Parcels:** Dragging/setting a lever slider up to its feasible ceiling auto-selects top-ranked matching candidate parcels.
+- **Parcels -> Slider/Metrics:** Selecting or deselecting candidate parcels updates active parcels and recomputes achievable lever percentages, physical caps, blocked capacity, and cooling outputs.
+
+## 5. Diminishing Returns, Monotonic Non-Warming & Feature-Driven Ranges
+- Apply **diminishing returns** across lever percentages so marginal cooling decreases as coverage increases.
+- Guarantee that cooling interventions **never raise (worsen) simulated temperature** above baseline (`simulated_temp_c <= baseline_temp_c`, and `temp_drop_c >= 0`).
+- Compute **feature-driven low–high ranges** (not fixed/hardcoded static bands) for:
+  - **Temperature drop (`-°C`)** (`low`, `expected`/`point`, `high`)
+  - **Electricity savings (`%`)** (`low`, `expected`/`point`, `high`)
+- Range width/asymmetry must respond to that specific area's actual features and conditions: building density, road density, green space coverage, `wind_speed_kmh`, `shortwave_radiation_wm2`, `relative_humidity_pct`, feasibility ceilings, and active parcels/levers.
+- Ensure no `NaN` or `Infinity` values can ever be emitted.
