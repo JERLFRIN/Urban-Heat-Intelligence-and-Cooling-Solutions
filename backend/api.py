@@ -5,6 +5,7 @@ import http.client
 import socket
 import json
 import os
+import random
 import re
 import urllib.parse
 import urllib.request
@@ -73,6 +74,10 @@ class ZoneFromLinkRequest(BaseModel):
 
 # In-memory only: cleared on restart and not shared between worker processes.
 _CUSTOM_ZONES: dict[str, dict] = {}
+_GEOMETRY_CACHE: dict[str, dict] = {}
+
+_OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+_MAX_BUILDINGS, _MAX_ROADS, _MAX_OPEN_SPACES, _MAX_ROAD_POINTS = 40, 25, 35, 8
 
 _LINK_ERROR = "Could not extract valid coordinates from the provided Google Maps link."
 _GOOGLE_HOST = re.compile(r"^(?:(?:www|maps|consent)\.)?google\.(?:com|[a-z]{2}|com?\.[a-z]{2})$")
@@ -483,6 +488,129 @@ def post_zone_from_link(payload: ZoneFromLinkRequest) -> dict:
 def get_zone(zone_id: str) -> dict:
     zone = _resolve_zone(zone_id)
     return _zone_detail(zone)
+
+
+def _bbox_edges(zone: dict) -> tuple[float, float, float, float]:
+    """Return (south, west, north, east), or a small box around the center."""
+    bbox = zone.get("bbox")
+    try:
+        if isinstance(bbox, dict):
+            return (
+                float(bbox.get("south", bbox.get("min_lat"))),
+                float(bbox.get("west", bbox.get("min_lon"))),
+                float(bbox.get("north", bbox.get("max_lat"))),
+                float(bbox.get("east", bbox.get("max_lon"))),
+            )
+        south, west, north, east = (float(value) for value in bbox)
+        return south, west, north, east
+    except (TypeError, ValueError):
+        lat, lon = _zone_center(zone)
+        return lat - 0.0075, lon - 0.0075, lat + 0.0075, lon + 0.0075
+
+
+def _sample_points(points: list, limit: int) -> list:
+    """Thin a polyline to `limit` points, keeping both ends."""
+    if len(points) <= limit:
+        return points
+    step = (len(points) - 1) / (limit - 1)
+    return [points[round(i * step)] for i in range(limit)]
+
+
+def _fetch_overpass_geometry(south: float, west: float, north: float, east: float) -> dict:
+    box = f"({south},{west},{north},{east})"
+    query = (
+        "[out:json][timeout:8];"
+        f'way["building"]{box};out center {_MAX_BUILDINGS};'
+        f'way["highway"~"^(primary|secondary|tertiary|residential|footway|pedestrian)$"]{box};'
+        f"out geom {_MAX_ROADS};"
+        "("
+        f'way["leisure"~"^(park|garden|playground)$"]{box};'
+        f'way["landuse"~"^(grass|recreation_ground|meadow|brownfield)$"]{box};'
+        f'node["natural"="tree"]{box};'
+        f");out center {_MAX_OPEN_SPACES};"
+    )
+    request = urllib.request.Request(
+        _OVERPASS_URL,
+        data=urllib.parse.urlencode({"data": query}).encode(),
+        headers={"User-Agent": "HeatLensBLR/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        payload = json.load(response)
+    # Overpass reports server-side timeouts and memory limits with HTTP 200.
+    if "error" in str(payload.get("remark", "")).lower():
+        raise ValueError(payload["remark"])
+
+    buildings: list[dict] = []
+    roads: list[list] = []
+    open_spaces: list[dict] = []
+    seen: set[tuple] = set()
+    for element in payload["elements"]:
+        key = (element.get("type"), element.get("id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        if "geometry" in element:  # only the road statement uses `out geom`
+            line = [[point["lat"], point["lon"]] for point in element["geometry"] if point]
+            # Ways can run past the bbox; keep only the part inside this zone.
+            line = [p for p in line if south <= p[0] <= north and west <= p[1] <= east]
+            if len(line) >= 2:
+                roads.append(_sample_points(line, _MAX_ROAD_POINTS))
+            continue
+        point = element.get("center", element)
+        if "lat" not in point or "lon" not in point:
+            continue
+        target = buildings if "building" in element.get("tags", {}) else open_spaces
+        target.append({"lat": point["lat"], "lon": point["lon"]})
+
+    return {
+        "buildings": buildings[:_MAX_BUILDINGS],
+        "roads": roads[:_MAX_ROADS],
+        "open_spaces": open_spaces[:_MAX_OPEN_SPACES],
+    }
+
+
+def _seeded_geometry(zone_id: str, south: float, west: float, north: float, east: float) -> dict:
+    """Synthetic, repeatable layout for when Overpass cannot be reached."""
+    rng = random.Random(int.from_bytes(hashlib.sha256(zone_id.encode()).digest()[:8], "big"))
+    height, width = north - south, east - west
+
+    def at(y: float, x: float) -> list[float]:
+        y, x = min(0.95, max(0.05, y)), min(0.95, max(0.05, x))
+        return [round(south + height * y, 6), round(west + width * x, 6)]
+
+    def spot() -> dict:
+        lat, lon = at(rng.uniform(0.05, 0.95), rng.uniform(0.05, 0.95))
+        return {"lat": lat, "lon": lon}
+
+    roads = []
+    for index in range(_MAX_ROADS):
+        along, across = rng.uniform(0.05, 0.7), rng.uniform(0.08, 0.92)
+        line = []
+        for step in range(5):
+            a, b = along + step * 0.05, across + rng.uniform(-0.012, 0.012)
+            line.append(at(b, a) if index % 2 == 0 else at(a, b))
+        roads.append(line)
+
+    return {
+        "buildings": [spot() for _ in range(_MAX_BUILDINGS)],
+        "roads": roads,
+        "open_spaces": [spot() for _ in range(_MAX_OPEN_SPACES)],
+    }
+
+
+@app.get("/zones/{zone_id}/geometry")
+def get_zone_geometry(zone_id: str) -> dict:
+    zone = _resolve_zone(zone_id)
+    cached = _GEOMETRY_CACHE.get(zone_id)
+    if cached is not None:
+        return cached
+    edges = _bbox_edges(zone)
+    try:
+        geometry, source = _fetch_overpass_geometry(*edges), "overpass-live"
+    except Exception:
+        geometry, source = _seeded_geometry(zone_id, *edges), "seeded-fallback"
+    result = {"zone_id": zone_id, "source": source, **geometry}
+    return _GEOMETRY_CACHE.setdefault(zone_id, result)
 
 
 @app.post("/simulate")

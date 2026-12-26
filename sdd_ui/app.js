@@ -60,6 +60,8 @@ let candidateLayer;
 let zonesData = [];
 let interventionLayer;
 const customZones = new Map();
+const zoneGeometryCache = new Map();
+const geometryRequests = new Map();
 let activeZoneId = null;
 let isSyncing = false;
 let initialLoadComplete = false;
@@ -462,59 +464,64 @@ function paintMap() {
 function renderInterventions() {
   interventionLayer.clearLayers();
   const sim = currentSim();
-  const zone = zonesData.find((item) => item.zone_id === activeZoneId);
   const applied = mapMode !== "before" ? sim?.applied : null;
   els.interventionLegend.hidden = !applied;
-  if (!applied || !zone?.bbox) return;
-  let { south, north, west, east } = zone.bbox;
-  [south, north, west, east] = [south, north, west, east].map(Number);
+  const geometry = zoneGeometryCache.get(activeZoneId);
+  if (!applied || !geometry) return;
+
+  const caps = activeCaps();
   const site = selectedSite();
-  if (site) {
-    const dy = (north - south) * 0.22;
-    const dx = (east - west) * 0.22;
-    [south, north] = [Math.max(south, site.lat - dy), Math.min(north, site.lat + dy)];
-    [west, east] = [Math.max(west, site.lon - dx), Math.min(east, site.lon + dx)];
-  }
-  const h = north - south;
-  const w = east - west;
-  const seed = [...`${activeZoneId}${selectedCandidateId || ""}`].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-  // Low-discrepancy points: raising a percentage adds shapes without moving existing ones.
-  const point = (i, offset, inset) => [
-    south + h * (inset + (1 - 2 * inset) * ((seed * 0.137 + offset + (i + 1) * 0.7548777) % 1)),
-    west + w * (inset + (1 - 2 * inset) * ((seed * 0.219 + offset + (i + 1) * 0.5698403) % 1)),
-  ];
-  const add = (layer, text) => layer.bindTooltip(text, { sticky: true }).addTo(interventionLayer);
+  const lonScale = site ? Math.cos((site.lat * Math.PI) / 180) : 1;
+  const distance = ([lat, lon]) => Math.hypot(lat - site.lat, (lon - site.lon) * lonScale);
+  // Takes the share of items matching applied / cap, nearest to the selected site first.
+  const pick = (items, pct, capKey, distanceOf) => {
+    const cap = Number(caps?.[capKey]) || 100;
+    if (!(pct > 0)) return [];
+    const ordered = site ? [...items].sort((a, b) => distanceOf(a) - distanceOf(b)) : items;
+    return ordered.slice(0, Math.ceil(ordered.length * Math.min(1, pct / cap)));
+  };
+  const note = geometry.source === "overpass-live" ? "" : " \u00b7 approximate placement";
+  const add = (layer, text) => layer.bindTooltip(text + note, { sticky: true }).addTo(interventionLayer);
   const pane = "interventions";
-
-  const tree = Number(applied.tree_pct) || 0;
-  const radius = Math.min(h, w) * 111320 * 0.022 * (1 + tree / 100);
-  for (let i = 0; i < Math.ceil(tree * 0.36); i += 1) {
-    add(L.circle(point(i, 0, 0.08), { pane, radius, color: "#1b7f4b", weight: 1.5, fillColor: "#2ecc71", fillOpacity: 0.55 }),
-      `Added Tree Canopy (+${tree}%)`);
-  }
-
-  const roof = Number(applied.cool_roof_pct) || 0;
-  const size = 0.022 * (1 + roof / 100);
-  for (let i = 0; i < Math.ceil(roof * 0.22); i += 1) {
-    const [lat, lon] = point(i, 0.41, 0.2);
-    add(L.rectangle([[lat - h * size, lon - w * size], [lat + h * size, lon + w * size]],
-      { pane, color: "#0288d1", weight: 2, dashArray: "4 3", fillColor: "#e0f7fa", fillOpacity: 0.85 }),
-      `Cool Roof Coating (+${roof}%)`);
-  }
+  const toLatLng = (item) => [item.lat, item.lon];
+  const pointDistance = (point) => distance(point);
 
   const shade = Number(applied.shade_pct) || 0;
-  const half = 0.18 + 0.25 * (shade / 100);
-  const lanes = [0.5, 0.3, 0.7, 0.18, 0.82, 0.4];
-  for (let i = 0; i < Math.ceil(shade * 0.06); i += 1) {
-    const across = i % 2 === 0;
-    const lane = lanes[i % lanes.length];
-    const line = across
-      ? [[south + h * lane, west + w * (0.5 - half)], [south + h * lane, west + w * (0.5 + half)]]
-      : [[south + h * (0.5 - half), west + w * lane], [south + h * (0.5 + half), west + w * lane]];
+  const roadDistance = (line) => Math.min(...line.map(distance));
+  pick(geometry.roads, shade, "max_shade_pct", roadDistance).forEach((line) => {
     const text = `Shade Corridor (+${shade}%)`;
     add(L.polyline(line, { pane, color: "#7b3fa0", weight: 9, opacity: 0.7 }), text);
     add(L.polyline(line, { pane, color: "#e9d8fd", weight: 2, dashArray: "6 8" }), text);
+  });
+
+  const roof = Number(applied.cool_roof_pct) || 0;
+  pick(geometry.buildings.map(toLatLng), roof, "max_cool_roof_pct", pointDistance).forEach((point) => {
+    add(L.circleMarker(point, { pane, radius: 6, color: "#0288d1", weight: 2, fillColor: "#e0f7fa", fillOpacity: 0.9 }),
+      `Cool Roof Coating (+${roof}%)`);
+  });
+
+  const tree = Number(applied.tree_pct) || 0;
+  let spots = geometry.open_spaces.map(toLatLng);
+  if (spots.length < 12) {
+    // Few mapped parks or trees here: add verge points about 7 m off real street vertices.
+    const edges = geometry.roads.flatMap((line) => line.map(([lat, lon], i) => {
+      const [aLat, aLon] = line[Math.max(0, i - 1)];
+      const [bLat, bLon] = line[Math.min(line.length - 1, i + 1)];
+      const scale = Math.cos((lat * Math.PI) / 180);
+      const dy = bLat - aLat;
+      const dx = (bLon - aLon) * scale;
+      const step = 0.000063 / (Math.hypot(dx, dy) || 1);
+      return [lat + dx * step, lon - (dy * step) / scale];
+    }));
+    const stride = Math.ceil(edges.length / (35 - spots.length));
+    spots = spots.concat(edges.filter((_, i) => i % stride === 0));
   }
+  pick(spots, tree, "max_tree_pct", pointDistance).forEach(([lat, lon]) => {
+    [[0, 0, 6], [0.00011, 0.00009, 4], [-0.00008, 0.00012, 4]].forEach(([dLat, dLon, radius]) => {
+      add(L.circleMarker([lat + dLat, lon + dLon], { pane, radius, color: "#1b7f4b", weight: 1.5, fillColor: "#2ecc71", fillOpacity: 0.65 }),
+        `Added Tree Canopy (+${tree}%)`);
+    });
+  });
 }
 
 function renderDiff() {
@@ -638,7 +645,36 @@ function selectCandidate(id) {
   runSimulation();
 }
 
+// Never rejects and is never awaited by the UI. Failures are not cached, so they retry.
+function loadZoneGeometry(zoneId) {
+  if (zoneGeometryCache.has(zoneId)) return Promise.resolve(zoneGeometryCache.get(zoneId));
+  if (geometryRequests.has(zoneId)) return geometryRequests.get(zoneId);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  const request = fetch(`${API_BASE}/zones/${encodeURIComponent(zoneId)}/geometry`, { signal: controller.signal })
+    .then((res) => {
+      if (!res.ok) throw new Error("Zone geometry unavailable");
+      return res.json();
+    })
+    .then((geometry) => {
+      if (![geometry.buildings, geometry.roads, geometry.open_spaces].every(Array.isArray)) {
+        throw new Error("Incomplete zone geometry");
+      }
+      zoneGeometryCache.set(zoneId, geometry);
+      if (zoneId === activeZoneId) renderInterventions();
+      return geometry;
+    })
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timer);
+      geometryRequests.delete(zoneId);
+    });
+  geometryRequests.set(zoneId, request);
+  return request;
+}
+
 async function loadZoneDetail(zoneId, force = false) {
+  loadZoneGeometry(zoneId);
   if (zoneId !== detailZoneId) {
     detailZoneId = null;
     selectedCandidateId = null;
