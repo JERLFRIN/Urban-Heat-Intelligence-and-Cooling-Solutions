@@ -1,49 +1,70 @@
-# Datasets & APIs: Low-Effort Stack for Urban Heat Intelligence
+# Datasets & APIs Specification: HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
 
-## 1. Recommended Core Stack (Minimal Feature Engineering)
+## 1. Purpose & Selection Criteria
 
-To build a clean, working prototype quickly without complex satellite image processing, use these free sources alongside the committed baseline dataset (`backend/data/pilot_zone.json`):
+This document lists every external API, geospatial data source, and local project dataset used by **HeatLens BLR** based on `topic-analysis.md` and `requirements.md`.
 
-| Role | Source | Link | Why Use It |
-| :--- | :--- | :--- | :--- |
-| **Live & Historical Weather** | **Open-Meteo API** | [open-meteo.com](https://open-meteo.com/) | Returns clean weather data (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`) for coordinates. No API key required for non-commercial use. |
-| **Buildings, Roads & Parks** | **OpenStreetMap (Overpass API / Turbo)** | [overpass-turbo.eu](https://overpass-turbo.eu/) | Provides feature counts and geometries for buildings, roads, parks, grass, wooded areas, and sensitive sites in a bounding box to explain *why* a hotspot is hot. |
-| **Interactive Web Map** | **Leaflet.js + OSM Tiles** | [leafletjs.com](https://leafletjs.com/) | Lightweight, open-source map library for plotting color-coded heat zones, clickable breakdown cards, and simulation sliders. |
-
----
-
-## 2. How Each Source Maps to Project Features
-
-### A. Map the Heat (Baseline + Local Uplift)
-- **Open-Meteo** (or baseline values in `backend/data/pilot_zone.json`) provides ambient temperature and solar radiation for the zone.
-- **Urban features** (buildings, roads, and green spaces) adjust the baseline temperature to estimate local Urban Heat Island (UHI) uplift (`+°C`) and a `0–100` hotspot score.
-
-### B. Spot the Causes (Hotspot Breakdown Card)
-Querying OpenStreetMap (or reading normalized `urban_features` from `pilot_zone.json`) gives straightforward, explainable metrics without manual image labeling:
-- **Built-up / Impervious Features:** `buildings`, `roads` (`way["building"]`, `way["highway"]`)
-- **Green / Cooling Features:** `green_spaces` (`way["leisure"="park"]`, `way["landuse"="grass"]`, `way["natural"="wood"]`)
-- **Vulnerable Sites:** `schools_hospitals` (`amenity="school"`, `amenity="hospital"`)
-
-### C. Simulate Cooling Fixes ("What-If" Tool)
-Use deterministic, bounded formulas with diminishing returns on top of the zone's baseline and urban features:
-- **Tree Planting (`tree_pct`):** Reduces local heat via canopy shade and cooling effects.
-- **Cool Roofs (`cool_roof_pct`):** Applies solar reflectance cooling and supports cooling energy savings.
-- **Shade Structures (`shade_pct`):** Mitigates heat exposure along streets, walkways, and exposed areas.
+Because the project uses **live actual data** and must support repeated queries across wards, `2 km × 2 km` custom areas, and public multi-device traffic, APIs and sources are chosen for:
+1. **Live & Current / Up-to-Date Coverage:** Real-time weather conditions and live community-maintained map features.
+2. **High / High-Volume Call Suitability:** APIs that support frequent programmatic requests (and/or free non-commercial daily allowances, multi-location batching, or self-hosting options) without requiring manual file downloads for every lookup.
+3. **Accuracy & Feasibility Grounding:** Coordinates, weather variables (`temperature_c`, `relative_humidity_pct`, `shortwave_radiation_wm2`, `wind_speed_kmh`), and physical urban features (`buildings`, `roads`, `green_spaces`, `schools_hospitals`) needed for `2 km × 2 km` analysis and physical feasibility ceilings.
 
 ---
 
-## 3. Step-by-Step Build Workflow
+## 2. Live & High-Frequency APIs and Websites
 
-1. **Start With the Committed Pilot Dataset:** Use `backend/data/pilot_zone.json` (read with UTF-8 BOM tolerance) so normalization, scoring (`scoring.py`), FastAPI endpoints (`api.py`), and tests (`test_backend.py`) run immediately and reliably offline.
-2. **Fetch Weather Data (`fetch_data.py`):** Query Open-Meteo for temperature, humidity, solar radiation, and wind speed using the zone's center coordinates.
-3. **Fetch Urban Features (`fetch_data.py`):** Query Overpass API for buildings, roads, green spaces, and schools/hospitals inside the zone bounding box (`bbox`).
-4. **Compute Heat & Simulation Scores:** Run scoring and diminishing-returns cooling simulation in Python (`requests`, `pandas`, and standard library) and expose results via FastAPI.
-5. **Visualize on Leaflet.js:** Render the zone(s) on a Leaflet map with cause-breakdown details and interactive sliders for trees, cool roofs, and shade.
+### A. Weather Data APIs
+
+#### 1. WeatherAPI.com (Primary Live Weather API)
+- **Website & Docs:** [https://www.weatherapi.com/](https://www.weatherapi.com/) | [https://www.weatherapi.com/docs/](https://www.weatherapi.com/docs/)
+- **Endpoint Pattern:** `https://api.weatherapi.com/v1/current.json?key=<API_KEY>&q=<lat,lng_or_query>`
+- **Role in HeatLens BLR:** Primary live weather provider supplying current temperature (`temperature_c`), relative humidity (`relative_humidity_pct`), wind speed (`wind_speed_kmh`), and solar/radiation or atmospheric inputs (`shortwave_radiation_wm2` / related metrics) for pre-loaded Bengaluru wards and `2 km × 2 km` custom areas.
+- **Call Volume & Notes:** Supports programmatic JSON queries with per-minute and per-billing-period limits tied to the selected plan. Requires an API key via environment configuration (`WEATHERAPI_KEY`) and should be paired with sensible request pacing and SQLite auto-initialization on startup.
+
+#### 2. Open-Meteo Forecast & Current Weather API (High-Volume Free/Open-Source Weather API & Fallback)
+- **Website & Docs:** [https://open-meteo.com/](https://open-meteo.com/) | [https://open-meteo.com/en/docs](https://open-meteo.com/en/docs)
+- **Endpoint Pattern:** `https://api.open-meteo.com/v1/forecast?latitude=<lat>&longitude=<lng>&current=temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation`
+- **Role in HeatLens BLR:** Live weather and solar radiation (`shortwave_radiation`) source used as a local/development fallback or alternative high-frequency weather endpoint without requiring an API key for non-commercial use.
+- **Call Volume & Notes:** No API key required; supports up to `10,000` free daily API calls for non-commercial use, comma-separated multi-location coordinate queries in a single call, and self-hosting for unlimited calls under CC BY 4.0 attribution.
 
 ---
 
-## 4. Optional Future Upgrades (Phase 2)
+### B. Live Geospatial & Feature APIs
 
-Once the core prototype is running, you can optionally layer in additional sources without blocking core functionality:
-- **Satellite Surface Temperature & Vegetation:** [Google Earth Engine](https://earthengine.google.com/) or [USGS EarthExplorer](https://earthexplorer.usgs.gov/) (Landsat 8/9 thermal bands and Sentinel-2 NDVI composites).
-- **Local Air & Station Context:** [OpenAQ API](https://openaq.org/) for nearby ground-station readings.
+#### 3. OpenStreetMap Overpass API (Live `2 km × 2 km` Urban Features & Parcels)
+- **Website & Docs:** [https://wiki.openstreetmap.org/wiki/Overpass_API](https://wiki.openstreetmap.org/wiki/Overpass_API) | [https://dev.overpass-api.de/overpass-doc/en/full_data/bbox.html](https://dev.overpass-api.de/overpass-doc/en/full_data/bbox.html)
+- **Endpoint Pattern:** `https://overpass-api.de/api/interpreter` (HTTP `POST` or `GET` with Overpass QL bounding-box `[out:json][timeout:...]` over the `2 km × 2 km` box around `(lat, lng)`).
+- **Role in HeatLens BLR:** Queries live OpenStreetMap features over a **`2 km × 2 km`** box (`±1 km` around the resolved location) specifically for needed tags—`buildings`, `roads`, `green_spaces`, and `schools_hospitals`—using a compact query, reused `requests.Session`, and clear timeout to stay fast without multi-mirror loops.
+- **Call Volume & Notes:** Public Overpass instances are shared community services and can throttle (`429`) or time out if overloaded; keeping queries tight to the `2 km × 2 km` box and requested tags only helps keep response times fast.
+
+#### 4. OpenStreetMap Standard Tile Layer (Map Base Tiles for Leaflet.js)
+- **Website & Docs:** [https://www.openstreetmap.org/](https://www.openstreetmap.org/) | [https://wiki.openstreetmap.org/wiki/Raster_tile_providers](https://wiki.openstreetmap.org/wiki/Raster_tile_providers)
+- **Tile URL Pattern:** `https://tile.openstreetmap.org/{z}/{x}/{y}.png`
+- **Role in HeatLens BLR:** Renders interactive map tiles inside **Leaflet.js** across pre-loaded Bengaluru wards and `2 km × 2 km` custom areas, overlaid with heat risk tiers (`< 40` Low, `40–55.9` Moderate, `56–69.9` High, `>= 70` Critical) and candidate parcels.
+- **Call Volume & Notes:** Subject to OpenStreetMap tile usage policies (proper `User-Agent`/referrers and reasonable traffic); for public multi-device production traffic, consider a dedicated or commercial tile provider if tile volume grows large.
+
+---
+
+### C. User Location Input & Redirect Resolution
+
+#### 5. Google Maps (User Link Input & New-Tab GUI Button Only — No Scraping)
+- **Website:** [https://www.google.com/maps](https://www.google.com/maps)
+- **Role in HeatLens BLR:** Users click the GUI **"Open Google Maps"** button (`target="_blank" rel="noopener noreferrer"`) to open Google Maps in a new tab, copy a URL (full link or short share link like `https://maps.app.goo.gl/...`), and paste it into HeatLens BLR. `fetch_data.py` resolves redirects if needed and extracts explicit coordinates or `q=` / `place=` text to form the `2 km × 2 km` lookup box, returning a clear error message if invalid/ambiguous or timed out.
+- **Strict Rule:** Google Maps is used strictly as a user location input/routing shortcut—never scraped or extracted for map data.
+
+---
+
+## 3. Repository Datasets & Local Persistence
+
+| Source / Path | Type | Role in HeatLens BLR |
+| :--- | :--- | :--- |
+| `backend/data/pilot_zone.json` | Static JSON (`utf-8-sig` safe) | Committed baseline/fallback zone dataset in the repository. |
+| `backend/data/*.geojson` | Static GeoJSON (`utf-8-sig` safe) | Pre-built spatial/parcel datasets supporting Bengaluru wards (**Kengeri**, **Indiranagar**, **Jayanagar**, **Whitefield**, **Malleshwaram**). |
+| `backend/urban_heat.db` | Local SQLite database | Auto-initializes required tables on startup if missing or empty across fresh starts or container/host restarts. |
+
+---
+
+## 4. Deferred / Post-MVP Data Sources (Not Used in Core ~10–14 Day MVP)
+
+- **Google Earth Engine** ([https://earthengine.google.com/](https://earthengine.google.com/)) & **USGS EarthExplorer** ([https://earthexplorer.usgs.gov/](https://earthexplorer.usgs.gov/)): Landsat 8/9 thermal bands and Sentinel-2 NDVI (Phase 2).
+- **OpenAQ** ([https://openaq.org/](https://openaq.org/)): Ground-level air quality station data (Phase 2).
