@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import math
@@ -251,17 +251,64 @@ def _saturating_gain(pct: float, max_gain: float, k: float = 0.028) -> float:
     return max_gain * (raw / norm_factor)
 
 
+def _resolve_feasibility_caps(
+    zone: dict[str, Any],
+    candidate: dict[str, Any] | None = None,
+) -> dict[str, float]:
+    source = candidate if isinstance(candidate, dict) else {}
+    zone_caps = zone.get("feasibility_caps") if isinstance(zone.get("feasibility_caps"), dict) else {}
+    cand_caps = source.get("feasibility_caps") if isinstance(source.get("feasibility_caps"), dict) else {}
+
+    def _cap_value(key: str, default: float) -> float:
+        if key in cand_caps:
+            return _clamp(_to_float(cand_caps.get(key), default), 0.0, 100.0)
+        if key in zone_caps:
+            return _clamp(_to_float(zone_caps.get(key), default), 0.0, 100.0)
+        if key in source:
+            return _clamp(_to_float(source.get(key), default), 0.0, 100.0)
+        if key in zone:
+            return _clamp(_to_float(zone.get(key), default), 0.0, 100.0)
+        return default
+
+    return {
+        "max_tree_pct": round(_cap_value("max_tree_pct", 35.0), 2),
+        "max_cool_roof_pct": round(_cap_value("max_cool_roof_pct", 60.0), 2),
+        "max_shade_pct": round(_cap_value("max_shade_pct", 40.0), 2),
+    }
+
+
+def _clean_zero(value: float) -> float:
+    return 0.0 if abs(value) < 1e-9 else value
+
 def simulate_cooling(
     zone: dict[str, Any],
     tree_pct: float = 0.0,
     cool_roof_pct: float = 0.0,
     shade_pct: float = 0.0,
+    candidate: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     scored = score_zone(zone)
+    caps = _resolve_feasibility_caps(scored, candidate)
 
-    t_pct = round(_clamp(_to_float(tree_pct, 0.0), 0.0, 100.0), 2)
-    r_pct = round(_clamp(_to_float(cool_roof_pct, 0.0), 0.0, 100.0), 2)
-    s_pct = round(_clamp(_to_float(shade_pct, 0.0), 0.0, 100.0), 2)
+    req_tree = round(_clamp(_to_float(tree_pct, 0.0), 0.0, 100.0), 2)
+    req_roof = round(_clamp(_to_float(cool_roof_pct, 0.0), 0.0, 100.0), 2)
+    req_shade = round(_clamp(_to_float(shade_pct, 0.0), 0.0, 100.0), 2)
+
+    requested = {"tree_pct": req_tree, "cool_roof_pct": req_roof, "shade_pct": req_shade}
+    applied = {
+        "tree_pct": round(min(req_tree, caps["max_tree_pct"]), 2),
+        "cool_roof_pct": round(min(req_roof, caps["max_cool_roof_pct"]), 2),
+        "shade_pct": round(min(req_shade, caps["max_shade_pct"]), 2),
+    }
+    cap_reached = {
+        "tree_pct": req_tree >= caps["max_tree_pct"] and caps["max_tree_pct"] > 0.0,
+        "cool_roof_pct": req_roof >= caps["max_cool_roof_pct"] and caps["max_cool_roof_pct"] > 0.0,
+        "shade_pct": req_shade >= caps["max_shade_pct"] and caps["max_shade_pct"] > 0.0,
+    }
+
+    t_pct = applied["tree_pct"]
+    r_pct = applied["cool_roof_pct"]
+    s_pct = applied["shade_pct"]
 
     baseline_temp_c = float(scored["baseline_temp_c"])
     current_temp_c = float(scored["current_temp_c"])
@@ -271,6 +318,11 @@ def simulate_cooling(
         return {
             "zone_id": scored["zone_id"],
             "zone_name": scored["zone_name"],
+            "candidate_id": (candidate or {}).get("id") if isinstance(candidate, dict) else None,
+            "requested": requested,
+            "applied": applied,
+            "caps": caps,
+            "cap_reached": cap_reached,
             "interventions": {
                 "tree_pct": 0.0,
                 "cool_roof_pct": 0.0,
@@ -332,6 +384,11 @@ def simulate_cooling(
     return {
         "zone_id": scored["zone_id"],
         "zone_name": scored["zone_name"],
+            "candidate_id": (candidate or {}).get("id") if isinstance(candidate, dict) else None,
+            "requested": requested,
+            "applied": applied,
+            "caps": caps,
+            "cap_reached": cap_reached,
         "interventions": {
             "tree_pct": t_pct,
             "cool_roof_pct": r_pct,

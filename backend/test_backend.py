@@ -419,5 +419,48 @@ class SQLiteDatabaseTests(unittest.TestCase):
         self.assertIn(allowed_origin, ("*", "https://example.github.io"))
 
 
+class FeasibilityCapTests(unittest.TestCase):
+    def test_simulate_cooling_clamps_to_feasibility_caps(self) -> None:
+        from backend.scoring import load_zones, simulate_cooling
+
+        zone = load_zones()[0]
+        result = simulate_cooling(zone, tree_pct=90.0, cool_roof_pct=95.0, shade_pct=80.0)
+
+        self.assertEqual(result["requested"]["tree_pct"], 90.0)
+        self.assertEqual(result["applied"]["tree_pct"], result["caps"]["max_tree_pct"])
+        self.assertEqual(result["interventions"]["tree_pct"], result["caps"]["max_tree_pct"])
+        self.assertTrue(result["cap_reached"]["tree_pct"])
+        self.assertTrue(result["cap_reached"]["cool_roof_pct"])
+        self.assertTrue(result["cap_reached"]["shade_pct"])
+
+    def test_simulate_cooling_respects_candidate_override_caps(self) -> None:
+        from backend.scoring import load_zones, simulate_cooling
+
+        zone = load_zones()[0]
+        candidate = {
+            "id": "cand-park-01",
+            "feasibility_caps": {
+                "max_tree_pct": 20.0,
+                "max_cool_roof_pct": 10.0,
+                "max_shade_pct": 15.0,
+            },
+        }
+        result = simulate_cooling(
+            zone,
+            tree_pct=50.0,
+            cool_roof_pct=5.0,
+            shade_pct=25.0,
+            candidate=candidate,
+        )
+
+        self.assertEqual(result["candidate_id"], "cand-park-01")
+        self.assertEqual(result["applied"]["tree_pct"], 20.0)
+        self.assertEqual(result["applied"]["cool_roof_pct"], 5.0)
+        self.assertEqual(result["applied"]["shade_pct"], 15.0)
+        self.assertTrue(result["cap_reached"]["tree_pct"])
+        self.assertFalse(result["cap_reached"]["cool_roof_pct"])
+        self.assertTrue(result["cap_reached"]["shade_pct"])
+
+
 if __name__ == "__main__":
     unittest.main()
