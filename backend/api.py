@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import os
 from pathlib import Path
@@ -37,6 +37,7 @@ class SimulateRequest(BaseModel):
     tree_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     cool_roof_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     shade_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    candidate_id: str | None = None
 
 
 class ScenarioItem(BaseModel):
@@ -97,6 +98,121 @@ def _resolve_zone(zone_id: str | None) -> dict:
     raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found.")
 
 
+def _bbox_center(bbox: object) -> tuple[float | None, float | None]:
+    try:
+        if isinstance(bbox, dict):
+            south = bbox.get("south", bbox.get("min_lat"))
+            north = bbox.get("north", bbox.get("max_lat"))
+            west = bbox.get("west", bbox.get("min_lon"))
+            east = bbox.get("east", bbox.get("max_lon"))
+            return (float(south) + float(north)) / 2, (float(west) + float(east)) / 2
+        first, second, third, fourth = (float(value) for value in bbox)
+        # Accepts either axis order: in Bengaluru, latitude is always smaller than longitude.
+        lat, lon = sorted(((first + third) / 2, (second + fourth) / 2))
+        return lat, lon
+    except (TypeError, ValueError):
+        return None, None
+
+
+def _zone_center(zone: dict) -> tuple[float, float]:
+    center = zone.get("center")
+    if not isinstance(center, dict):
+        center = {}
+    bbox_lat, bbox_lon = _bbox_center(zone.get("bbox"))
+
+    lat = center.get("lat")
+    if lat is None:
+        lat = 12.9716 if bbox_lat is None else bbox_lat
+    lon = center.get("lon")
+    if lon is None:
+        lon = 77.5946 if bbox_lon is None else bbox_lon
+    return float(lat), float(lon)
+
+
+def _feasibility_caps(zone: dict) -> dict:
+    defaults = {"max_tree_pct": 35.0, "max_cool_roof_pct": 60.0, "max_shade_pct": 40.0}
+    return {
+        key: float(default if zone.get(key) is None else zone[key])
+        for key, default in defaults.items()
+    }
+
+
+def _candidate_sites(zone: dict) -> list[dict]:
+    zone_id = zone["zone_id"]
+    zone_name = zone.get("zone_name") or zone.get("name") or zone_id
+    center_lat, center_lon = _zone_center(zone)
+    return [
+        {
+            "id": f"{zone_id}-cand-tree",
+            "name": f"{zone_name} Roadside Canopy Corridor",
+            "type": "tree_planting",
+            "lat": round(center_lat + 0.002, 6),
+            "lon": round(center_lon - 0.002, 6),
+            "feasibility_caps": {"max_tree_pct": 25.0, "max_cool_roof_pct": 10.0, "max_shade_pct": 15.0},
+        },
+        {
+            "id": f"{zone_id}-cand-roof",
+            "name": f"{zone_name} Institutional Rooftop Cluster",
+            "type": "cool_roof",
+            "lat": round(center_lat - 0.0015, 6),
+            "lon": round(center_lon + 0.002, 6),
+            "feasibility_caps": {"max_tree_pct": 10.0, "max_cool_roof_pct": 55.0, "max_shade_pct": 15.0},
+        },
+        {
+            "id": f"{zone_id}-cand-shade",
+            "name": f"{zone_name} Transit & Walkway Shade Hub",
+            "type": "shade_structure",
+            "lat": round(center_lat + 0.001, 6),
+            "lon": round(center_lon + 0.0015, 6),
+            "feasibility_caps": {"max_tree_pct": 15.0, "max_cool_roof_pct": 15.0, "max_shade_pct": 35.0},
+        },
+    ]
+
+
+def _zone_detail(zone: dict) -> dict:
+    scored = score_zone(zone)
+    source = {**zone, **scored}
+    detail = dict(scored)
+    detail.setdefault(
+        "feasibility_caps",
+        source["feasibility_caps"] if "feasibility_caps" in source else _feasibility_caps(source),
+    )
+    detail.setdefault(
+        "candidate_sites",
+        source["candidate_sites"] if "candidate_sites" in source else _candidate_sites(source),
+    )
+    return detail
+
+
+def _simulate(
+    zone_id: str | None,
+    *,
+    tree_pct: float,
+    cool_roof_pct: float,
+    shade_pct: float,
+    candidate_id: str | None,
+) -> dict:
+    zone = _resolve_zone(zone_id)
+    candidate_args = {}
+    if candidate_id:
+        sites = _zone_detail(zone)["candidate_sites"]
+        matched_site = next((site for site in sites if site["id"] == candidate_id), None)
+        if matched_site is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Candidate site '{candidate_id}' not found for zone '{zone['zone_id']}'",
+            )
+        # Requires simulate_cooling in backend/scoring.py to accept a `candidate` keyword.
+        candidate_args["candidate"] = matched_site
+    return simulate_cooling(
+        zone,
+        tree_pct=tree_pct,
+        cool_roof_pct=cool_roof_pct,
+        shade_pct=shade_pct,
+        **candidate_args,
+    )
+
+
 @app.get("/health")
 def health() -> dict:
     db_path, seed_path, ttl_seconds, _auto_refresh, _weather_fetcher = _db_settings()
@@ -154,17 +270,17 @@ def refresh_zones_alias() -> dict:
 @app.get("/zones/{zone_id}")
 def get_zone(zone_id: str) -> dict:
     zone = _resolve_zone(zone_id)
-    return score_zone(zone)
+    return _zone_detail(zone)
 
 
 @app.post("/simulate")
 def post_simulate(payload: SimulateRequest) -> dict:
-    zone = _resolve_zone(payload.zone_id)
-    return simulate_cooling(
-        zone,
+    return _simulate(
+        payload.zone_id,
         tree_pct=payload.tree_pct,
         cool_roof_pct=payload.cool_roof_pct,
         shade_pct=payload.shade_pct,
+        candidate_id=payload.candidate_id,
     )
 
 
@@ -174,13 +290,14 @@ def get_simulate(
     tree_pct: float = Query(default=0.0, ge=0.0, le=100.0),
     cool_roof_pct: float = Query(default=0.0, ge=0.0, le=100.0),
     shade_pct: float = Query(default=0.0, ge=0.0, le=100.0),
+    candidate_id: str | None = Query(default=None),
 ) -> dict:
-    zone = _resolve_zone(zone_id)
-    return simulate_cooling(
-        zone,
+    return _simulate(
+        zone_id,
         tree_pct=tree_pct,
         cool_roof_pct=cool_roof_pct,
         shade_pct=shade_pct,
+        candidate_id=candidate_id,
     )
 
 

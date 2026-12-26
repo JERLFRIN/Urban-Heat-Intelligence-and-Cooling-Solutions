@@ -462,5 +462,49 @@ class FeasibilityCapTests(unittest.TestCase):
         self.assertTrue(result["cap_reached"]["shade_pct"])
 
 
+class CandidateSiteApiTests(unittest.TestCase):
+    def test_zone_detail_exposes_caps_and_candidate_sites(self) -> None:
+        from fastapi.testclient import TestClient
+
+        client = TestClient(app)
+        zones = client.get("/zones").json()["zones"]
+        zone_id = zones[0]["zone_id"]
+
+        res = client.get(f"/zones/{zone_id}")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertIn("feasibility_caps", body)
+        self.assertIn("candidate_sites", body)
+        self.assertEqual(len(body["candidate_sites"]), 3)
+
+    def test_simulate_with_valid_and_invalid_candidate_id(self) -> None:
+        from fastapi.testclient import TestClient
+
+        client = TestClient(app)
+        zone_id = client.get("/zones").json()["zones"][0]["zone_id"]
+        site = client.get(f"/zones/{zone_id}").json()["candidate_sites"][0]
+
+        ok = client.post(
+            "/simulate",
+            json={
+                "zone_id": zone_id,
+                "tree_pct": 80.0,
+                "cool_roof_pct": 50.0,
+                "shade_pct": 50.0,
+                "candidate_id": site["id"],
+            },
+        )
+        self.assertEqual(ok.status_code, 200)
+        payload = ok.json()
+        self.assertEqual(payload["candidate_id"], site["id"])
+        self.assertEqual(payload["applied"]["tree_pct"], site["feasibility_caps"]["max_tree_pct"])
+
+        missing = client.post(
+            "/simulate",
+            json={"zone_id": zone_id, "tree_pct": 10.0, "candidate_id": "nonexistent-site"},
+        )
+        self.assertEqual(missing.status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()
