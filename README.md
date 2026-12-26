@@ -4,16 +4,12 @@
 
 ---
 
-## Live Public Deployment
+## Live Website
 
-| Service | Platform | Live URL |
-| :--- | :--- | :--- |
-| **Web Application (Frontend)** | Cloudflare Workers (Static Assets) | [https://urban-heat-intelligence-and-cooling-solutions.jerlfrinjg.workers.dev](https://urban-heat-intelligence-and-cooling-solutions.jerlfrinjg.workers.dev) |
-| **FastAPI Backend** | Vercel (Serverless Python) | [https://urban-heat-intelligence-and-cooling.vercel.app](https://urban-heat-intelligence-and-cooling.vercel.app) |
-| **Interactive API Docs** | Swagger UI (OpenAPI 3.1) | [https://urban-heat-intelligence-and-cooling.vercel.app/docs](https://urban-heat-intelligence-and-cooling.vercel.app/docs) |
-| **API Health Check** | FastAPI `/health` | [https://urban-heat-intelligence-and-cooling.vercel.app/health](https://urban-heat-intelligence-and-cooling.vercel.app/health) |
+**[Open HeatLens BLR](https://urban-heat-intelligence-and-cooling-solutions.jerlfrinjg.workers.dev)**  
+`https://urban-heat-intelligence-and-cooling-solutions.jerlfrinjg.workers.dev`
 
-*Works seamlessly across desktop, Android, and iOS browsers over automatic HTTPS with strict CORS protection.*
+*Works seamlessly across desktop, Android, and iOS browsers over automatic HTTPS.*
 
 ---
 
@@ -38,7 +34,7 @@
 | **Frontend** | Vanilla HTML5, CSS3 (Glassmorphism, GPU-composited animations), JavaScript (ES6+), Leaflet.js |
 | **External APIs** | Open-Meteo Forecast API (weather), OpenStreetMap Overpass API (urban geometry), Nominatim (geocoding) |
 | **Testing** | Python `unittest`, FastAPI `TestClient` (24 passing unit tests) |
-| **Hosting** | Vercel Hobby (FastAPI Serverless) + Cloudflare Workers Static Assets (`sdd_ui/`) |
+| **Hosting** | Cloudflare Workers Static Assets (`sdd_ui/`) + Vercel Serverless (FastAPI) |
 
 ---
 
