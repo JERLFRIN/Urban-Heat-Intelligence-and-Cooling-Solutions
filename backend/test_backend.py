@@ -508,3 +508,106 @@ class CandidateSiteApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCustomLinkAndGeometry(unittest.TestCase):
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        import backend.api as api_mod
+        self.api = api_mod
+        self.api._CUSTOM_ZONES.clear()
+        self.api._GEOMETRY_CACHE.clear()
+        self.client = TestClient(self.api.app)
+
+    def tearDown(self):
+        self.api._CUSTOM_ZONES.clear()
+        self.api._GEOMETRY_CACHE.clear()
+
+    def test_dynamic_feasibility_caps_vary_by_ward(self):
+        from backend.scoring import load_zones, score_zone
+        scored = [score_zone(z) for z in load_zones()]
+        tree_caps = {s["feasibility_caps"]["max_tree_pct"] for s in scored}
+        roof_caps = {s["feasibility_caps"]["max_cool_roof_pct"] for s in scored}
+        self.assertGreater(len(tree_caps), 1)
+        self.assertGreater(len(roof_caps), 1)
+
+    def test_from_link_valid_url_and_simulate(self):
+        from unittest.mock import patch
+        mock_weather = (
+            {
+                "temperature_c": 33.0,
+                "relative_humidity_pct": 50.0,
+                "shortwave_radiation_wm2": 700.0,
+                "wind_speed_kmh": 10.0,
+            },
+            "custom-live",
+        )
+        with patch.object(self.api, "_fetch_custom_weather", return_value=mock_weather):
+            res = self.client.post(
+                "/zones/from-link",
+                json={
+                    "url": "https://www.google.com/maps/@27.1751,78.0421,15z",
+                    "name": "Taj Test Area",
+                },
+            )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["zone_name"], "Taj Test Area")
+        self.assertIn("feasibility_caps", data)
+        self.assertEqual(len(data["candidate_sites"]), 3)
+
+        sim = self.client.post(
+            "/simulate",
+            json={
+                "zone_id": data["zone_id"],
+                "tree_pct": 20,
+                "cool_roof_pct": 25,
+                "shade_pct": 15,
+            },
+        )
+        self.assertEqual(sim.status_code, 200)
+        self.assertGreater(sim.json()["temp_drop_c"], 0.0)
+
+    def test_from_link_raw_coordinates(self):
+        from unittest.mock import patch
+        mock_weather = (
+            {
+                "temperature_c": 31.0,
+                "relative_humidity_pct": 55.0,
+                "shortwave_radiation_wm2": 650.0,
+                "wind_speed_kmh": 8.0,
+            },
+            "custom-fallback",
+        )
+        with patch.object(self.api, "_fetch_custom_weather", return_value=mock_weather):
+            res = self.client.post("/zones/from-link", json={"url": "12.9716, 77.5946"})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["zone_id"].startswith("custom-"))
+
+    def test_from_link_invalid_returns_400(self):
+        res = self.client.post("/zones/from-link", json={"url": "https://example.com/not-a-map"})
+        self.assertEqual(res.status_code, 400)
+
+    def test_zone_geometry_live_and_fallback_caching(self):
+        from unittest.mock import patch
+        fake_live = {
+            "buildings": [{"lat": 12.91, "lon": 77.48}],
+            "roads": [[[12.91, 77.48], [12.911, 77.481]]],
+            "open_spaces": [{"lat": 12.912, "lon": 77.482}],
+        }
+        with patch.object(self.api, "_fetch_overpass_geometry", return_value=fake_live):
+            res = self.client.get("/zones/kengeri-ward/geometry")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["source"], "overpass-live")
+        self.assertEqual(len(res.json()["buildings"]), 1)
+
+        self.api._GEOMETRY_CACHE.clear()
+        with patch.object(self.api, "_fetch_overpass_geometry", side_effect=TimeoutError("overpass timeout")):
+            res_fb = self.client.get("/zones/kengeri-ward/geometry")
+        self.assertEqual(res_fb.status_code, 200)
+        fb = res_fb.json()
+        self.assertEqual(fb["source"], "seeded-fallback")
+        self.assertGreater(len(fb["buildings"]), 0)
+        self.assertGreater(len(fb["roads"]), 0)
+        self.assertGreater(len(fb["open_spaces"]), 0)
+

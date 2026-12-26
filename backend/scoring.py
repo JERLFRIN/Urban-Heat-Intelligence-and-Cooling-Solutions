@@ -215,9 +215,9 @@ def score_zone(zone: dict[str, Any]) -> dict[str, Any]:
 
     cause_breakdown = _normalize_shares_to_100(
         {
-            "building_mass_pct": building_driver + (buildings * 0.05),
-            "road_asphalt_pct": road_driver + (roads * 0.04),
-            "green_deficit_pct": green_driver * 1.4,
+            "building_mass_pct": building_driver,
+            "road_asphalt_pct": road_driver,
+            "green_deficit_pct": green_driver,
         }
     )
 
