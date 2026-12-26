@@ -1,19 +1,36 @@
-# 01 — System Overview, Architecture & Workflow
+# 01 — System Overview & Solo SDD Workflow
 
-## 1.1 Product Vision & Problem Context
-Urban areas experience elevated temperatures relative to surrounding rural or vegetated areas—the **Urban Heat Island (UHI)** effect—due to heat-retaining surfaces (dark asphalt roads, concrete/metal buildings) and limited cooling canopy/green spaces. This tool helps city planners, researchers, and community stakeholders:
-1. **Identify Hotspots:** Highlight neighborhoods or zones with elevated heat risk (`0–100` score) and local temperature uplift (`+°C`) above baseline ambient weather.
-2. **Diagnose Root Causes:** Show why a zone is hot using relative shares of heat drivers (`building_mass_pct`, `road_asphalt_pct`, `green_deficit_pct`) and sensitive site counts (`schools_hospitals`).
-3. **Simulate Cooling Interventions:** Test "What-If" cooling strategies (**Tree Cover**, **Cool Roofs**, **Shade Structures**) with realistic diminishing returns to estimate temperature reduction (`-°C`), updated hotspot scores, and electricity savings (`%`).
+## 1. Purpose & Project Identity
+- **Project Name:** HeatLens BLR — Urban Heat Intelligence & Cooling Solutions
+- **Repository:** `JERLFRIN/Urban-Heat-Intelligence-and-Cooling-Solutions`
+- **Active Branch:** `sdd-specs` (holds specs, full-stack code, and Render deployment config)
+- **Baseline Branch:** `main` (legacy split branches consolidated and retired)
+- **Ownership:** Solo development and maintenance by **Jerlfrin J G** on `LAPTOP-UB2K5HHQ` (Windows PowerShell + Ubuntu WSL, VS Code, `.venv`, GitHub Copilot Student)
 
-## 1.2 Two-Computer Parallel Workflow & Branching Model
-- **`main`**: Protected/verified integration branch holding tested, agreed-upon project code and specifications.
-- **`backend` (Computer 1)**: Owns data normalization (`pilot_zone.json`), hotspot scoring, cooling simulation (`backend/scoring.py`), FastAPI endpoints (`backend/api.py`), and automated tests (`backend/test_backend.py`).
-- **`frontend` (Computer 2)**: Owns the interactive Leaflet.js map, hotspot cause cards, cooling sliders, and *Before vs. After* comparison UI.
-- **`sdd-specs`**: Dedicated branch for authoring and refining specification documents under `spec/`.
-- **`sync-check` (temporary)**: Short-lived integration branch created from `main` to merge `origin/backend` and `origin/frontend` together and verify full compatibility before merging into `main`.
+## 2. Problem Statement
+Dense urban neighborhoods experience elevated temperatures (Urban Heat Island effect) compared to surrounding rural or green areas due to concrete building mass, heat-retaining asphalt roads, dark roofs, and insufficient tree canopy. This creates:
+1. **Health risks** for vulnerable populations (schools, hospitals, dense housing, outdoor workers).
+2. **Higher electricity bills** from increased cooling demand.
+3. **Guesswork in city planning** when allocating budgets for tree planting, cool roofs, and shade structures.
 
-## 1.3 Portability & Offline Resilience Rules
-- Always use relative paths (`pathlib.Path`) rather than hardcoded machine drive letters or OS-specific absolute paths.
-- Keep `backend/data/pilot_zone.json` in version control so local runs, demos, and tests succeed even when external APIs are rate-limited or unreachable.
-- Target Python `3.10+` across environments, enforce UTF-8 encoding without BOM on new text/JSON files, and keep `.venv` and cache folders ignored via `.gitignore`.
+## 3. Target Users
+- **City Planners & Local Government:** Prioritize cooling budgets across high-risk wards.
+- **Schools, Hospitals & Campuses:** Identify hot playgrounds, walkways, and buildings to improve safety and comfort.
+- **Community & Environmental Groups:** Present data-backed evidence of which neighborhoods need urgent cooling intervention.
+
+## 4. Geographic Scope (Baseline Wards)
+The system tracks five Bengaluru wards:
+1. **Kengeri**
+2. **Indiranagar**
+3. **Jayanagar**
+4. **Whitefield**
+5. **Malleshwaram**
+
+## 5. End-to-End Flow
+`Collect Live/Cached Data` -> `Score & Diagnose Causes` -> `Select Candidate Sites` -> `Simulate Feasibility-Capped Interventions` -> `Compare Before/After Metrics & Live Map Diffs`
+
+## 6. Repository Layout
+- `spec/` — Specification-driven development documents (`01` through `07`)
+- `backend/` — FastAPI server (`api.py`), scoring/simulation engine (`scoring.py`), weather fetchers (`fetch_data.py` / `fetch_live_data.py`), SQLite caching (`database.py`), dataset viewer (`view_dataset.py`), unit tests (`test_backend.py`), and baseline data (`data/pilot_zone.json`)
+- `sdd_ui/` — Zero-build static web dashboard (`index.html`, `app.js`, `styles.css`)
+- Root docs & config — `README.md`, `topic-analysis.md`, `requirements.md`, `techstack.md`, `DEPLOYMENT_AND_TESTING.md`, `requirements.txt`, `Procfile`, `render.yaml`
