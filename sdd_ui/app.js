@@ -56,7 +56,10 @@ const API_BASE = resolveApiBase();
 
 let map;
 let zoneLayer;
+let candidateLayer;
 let zonesData = [];
+let interventionLayer;
+const customZones = new Map();
 let activeZoneId = null;
 let isSyncing = false;
 let initialLoadComplete = false;
@@ -64,76 +67,66 @@ let isComparing = false;
 let comparisonLoaded = false;
 let pinnedScenarios = [];
 
-const els = {
-  apiStatus: document.getElementById("apiStatus"),
-  apiStatusText: document.getElementById("apiStatusText"),
-  lastUpdated: document.getElementById("lastUpdated"),
-  refreshNowBtn: document.getElementById("refreshNowBtn"),
-  zoneSelect: document.getElementById("zoneSelect"),
-  zoneSummary: document.getElementById("zoneSummary"),
-  hotspotScore: document.getElementById("hotspotScore"),
-  uhiUplift: document.getElementById("uhiUplift"),
-  currentTemp: document.getElementById("currentTemp"),
-  sensitiveCount: document.getElementById("sensitiveCount"),
-  primaryCause: document.getElementById("primaryCause"),
-  causeBuilding: document.getElementById("causeBuilding"),
-  causeRoad: document.getElementById("causeRoad"),
-  causeGreen: document.getElementById("causeGreen"),
-  treeSlider: document.getElementById("treeSlider"),
-  roofSlider: document.getElementById("roofSlider"),
-  shadeSlider: document.getElementById("shadeSlider"),
-  treeVal: document.getElementById("treeVal"),
-  roofVal: document.getElementById("roofVal"),
-  shadeVal: document.getElementById("shadeVal"),
-  resetBtn: document.getElementById("resetBtn"),
-  beforeTemp: document.getElementById("beforeTemp"),
-  beforeScore: document.getElementById("beforeScore"),
-  afterTemp: document.getElementById("afterTemp"),
-  afterScore: document.getElementById("afterScore"),
-  tempDrop: document.getElementById("tempDrop"),
-  elecSavings: document.getElementById("elecSavings"),
-  wardRankingBody: document.getElementById("wardRankingBody"),
-  comparePresetsBtn: document.getElementById("comparePresetsBtn"),
-  pinScenarioBtn: document.getElementById("pinScenarioBtn"),
-  scenarioStatus: document.getElementById("scenarioStatus"),
-  scenarioTableBody: document.getElementById("scenarioTableBody"),
-  driverBreakdown: document.getElementById("driverBreakdown"),
+let detailZoneId = null;
+let wardCaps = null;
+let candidateSites = [];
+let selectedCandidateId = null;
+const candidateMarkers = new Map();
+let mapMode = "before";
+let lastSim = null;
+let lastSimZoneId = null;
+let capFlags = null;
+let simSeq = 0;
+let activeScenarioKey = null;
+
+const byId = (id) => document.getElementById(id);
+const els = {};
+[
+  "apiStatus", "apiStatusText", "lastUpdated", "refreshNowBtn", "zoneSelect", "zoneSummary",
+  "hotspotScore", "uhiUplift", "currentTemp", "sensitiveCount", "primaryCause", "causeBuilding",
+  "causeRoad", "causeGreen", "treeSlider", "roofSlider", "shadeSlider", "treeVal", "roofVal",
+  "shadeVal", "resetBtn", "beforeTemp", "beforeScore", "afterTemp", "afterScore", "tempDrop",
+  "elecSavings", "wardRankingBody", "comparePresetsBtn", "pinScenarioBtn", "scenarioStatus",
+  "scenarioTableBody", "driverBreakdown", "treeCap", "roofCap", "shadeCap", "siteBanner",
+  "siteBannerText", "wardWideBtn", "siteExplain", "diffStrip", "weatherWidget", "weatherBtn",
+  "weatherTemp", "weatherPlace", "weatherCondition", "quickMenu", "quickRefreshBtn", "quickToggleBtn", "interventionLegend", "placeForm",
+  "placeUrl", "placeName", "analyzeBtn", "placeStatus",
+].forEach((id) => { els[id] = byId(id); });
+
+const SLIDERS = [
+  { el: els.treeSlider, val: els.treeVal, badge: els.treeCap, key: "tree_pct", capKey: "max_tree_pct" },
+  { el: els.roofSlider, val: els.roofVal, badge: els.roofCap, key: "cool_roof_pct", capKey: "max_cool_roof_pct" },
+  { el: els.shadeSlider, val: els.shadeVal, badge: els.shadeCap, key: "shade_pct", capKey: "max_shade_pct" },
+];
+
+const TYPE_INFO = {
+  tree_planting: {
+    label: "Tree planting", glyph: "T", cause: "green_deficit_pct", causeLabel: "Canopy deficit",
+    role: "Exposed ground and roadsides lack shading canopy and absorb direct sun.",
+  },
+  cool_roof: {
+    label: "Cool roof", glyph: "R", cause: "building_mass_pct", causeLabel: "Building mass",
+    role: "Dense rooftops absorb solar radiation and release it as heat.",
+  },
+  shade_structure: {
+    label: "Shade structure", glyph: "S", cause: "road_asphalt_pct", causeLabel: "Road / impervious",
+    role: "Paved walkways and transit stops leave people and surfaces highly exposed.",
+  },
 };
 
 els.apiStatus.title = `Connected to ${API_BASE}`;
 
+// Fixed severity bands, matching the legend and Spec 05.
 function getRelativeTier(score) {
   const parsedScore = Number(score);
   const numericScore = Number.isFinite(parsedScore) ? parsedScore : 0;
-  const fallbackTier = numericScore >= 70
+  return numericScore >= 70
     ? { label: "Critical", cssClass: "risk-critical", color: "#d62828" }
     : numericScore >= 56
       ? { label: "High", cssClass: "risk-high", color: "#f77f00" }
       : numericScore >= 40
         ? { label: "Moderate", cssClass: "risk-moderate", color: "#fcbf49" }
         : { label: "Low", cssClass: "risk-low", color: "#2a9d8f" };
-  const batchScores = zonesData
-    .map((zone) => Number(zone?.hotspot_score))
-    .filter(Number.isFinite);
-
-  if (batchScores.length === 0) return fallbackTier;
-
-  const minimum = Math.min(...batchScores);
-  const maximum = Math.max(...batchScores);
-  const spread = maximum - minimum;
-  if (spread < 1.5) return fallbackTier;
-
-  const relativeScore = (numericScore - minimum) / spread;
-  if (relativeScore >= 0.75) {
-    return { label: "Critical", cssClass: "risk-critical", color: "#d62828" };
-  }
-  if (relativeScore >= 0.45) {
-    return { label: "High", cssClass: "risk-high", color: "#f77f00" };
-  }
-  if (relativeScore >= 0.20) {
-    return { label: "Moderate", cssClass: "risk-moderate", color: "#fcbf49" };
-  }
-  return { label: "Low", cssClass: "risk-low", color: "#2a9d8f" };
 }
 
 function getRiskLevel(score) {
@@ -143,13 +136,23 @@ function getRiskLevel(score) {
 
 function setStatusState(state, text) {
   if (!els.apiStatus || !els.apiStatusText) return;
-  els.apiStatus.classList.remove("live", "cached", "offline");
+  els.apiStatus.classList.remove("live", "cached", "offline", "syncing");
   if (state) els.apiStatus.classList.add(state);
   els.apiStatusText.textContent = text;
 }
 
 function heatColor(score) {
   return getRelativeTier(score).color;
+}
+
+function formatDrop(value) {
+  const drop = Math.abs(Number(value) || 0);
+  return drop < 0.005 ? "0\u00b0C" : `-${drop.toFixed(2)}\u00b0C`;
+}
+
+function formatScoreChange(reduction) {
+  const value = Number(reduction) || 0;
+  return Math.abs(value) < 0.005 ? "0" : `-${Math.abs(value).toFixed(1)}`;
 }
 
 function getZoneCenterLatLng(zone) {
@@ -219,32 +222,9 @@ function getZoneSpatialInfo(zone) {
   };
 }
 
-function getQuickCoolingPreview(zone) {
-  const baseScore = Math.max(0, Math.min(100, Number(zone?.hotspot_score) || 0));
-  const baseTemp = Number(zone?.current_temp_c) || 0;
-  const bFactor = 0.85 + ((Number(zone?.cause_breakdown?.building_mass_pct) || 33) / 100) * 0.45;
-  const gFactor = 0.85 + ((Number(zone?.cause_breakdown?.green_deficit_pct) || 33) / 100) * 0.45;
-  const scoreDrop = Math.min(
-    baseScore * 0.35,
-    Number((7.5 * ((bFactor + gFactor) / 2)).toFixed(1))
-  );
-  const tempDrop = Math.min(2.5, Number((0.45 + (scoreDrop / 100) * 3.2).toFixed(2)));
-  const projectedScore = Math.max(0, Math.round(baseScore - scoreDrop));
-  const projectedTemp = Number((baseTemp - tempDrop).toFixed(2));
-
-  return {
-    presetLabel: "+30% Trees \u00b7 +30% Roofs \u00b7 +20% Shade",
-    tempDrop,
-    scoreDrop,
-    projectedTemp,
-    projectedScore,
-  };
-}
-
 function buildPopupHtml(zone) {
   const risk = getRiskLevel(zone.hotspot_score);
   const spatial = getZoneSpatialInfo(zone);
-  const preview = getQuickCoolingPreview(zone);
   const score = Number(zone.hotspot_score) || 0;
   const temperature = Number(zone.current_temp_c);
   const uplift = Number(zone.uhi_uplift_c) || 0;
@@ -310,11 +290,11 @@ function buildPopupHtml(zone) {
         <h4>Heat drivers</h4>
         ${causeRows}
       </div>
-      <div class="hl-popup-preview">
+      <div class="hl-popup-preview" data-preview-zone="${escapeHtml(zone.zone_id)}">
         <h4>Quick cooling preview</h4>
-        <p class="hl-popup-preview-preset">${escapeHtml(preview.presetLabel)}</p>
-        <p><span>Estimated change</span><strong>-${preview.tempDrop.toFixed(2)}\u00b0C \u00b7 -${preview.scoreDrop.toFixed(1)} score</strong></p>
-        <p><span>Projected result</span><strong>${preview.projectedTemp.toFixed(2)}\u00b0C \u00b7 ${preview.projectedScore}/100</strong></p>
+        <p class="hl-popup-preview-preset">+30% Trees, +30% Roofs, +20% Shade</p>
+        <p><span>Estimated change</span><strong class="preview-change">Loading...</strong></p>
+        <p><span>Projected result</span><strong class="preview-result">--</strong></p>
       </div>
       <button class="hl-popup-focus" type="button" data-focus-zone="${escapeHtml(zone.zone_id)}">
         Focus &amp; Simulate Zone
@@ -322,17 +302,34 @@ function buildPopupHtml(zone) {
     </article>`;
 }
 
+async function fillPopupPreview(popupElement) {
+  const box = popupElement?.querySelector("[data-preview-zone]");
+  if (!box) return;
+  const change = box.querySelector(".preview-change");
+  const result = box.querySelector(".preview-result");
+  try {
+    const sim = await requestSimulation({
+      zone_id: box.dataset.previewZone,
+      tree_pct: 30,
+      cool_roof_pct: 30,
+      shade_pct: 20,
+      candidate_id: null,
+    });
+    change.textContent = `${formatDrop(sim.temp_drop_c)}, ${formatScoreChange(sim.score_reduction)} score`;
+    result.textContent = `${sim.simulated_temp_c}\u00b0C, ${sim.simulated_hotspot_score}/100`;
+  } catch (err) {
+    change.textContent = "Unavailable";
+  }
+}
+
 function buildTooltipHtml(zone) {
   const spatial = getZoneSpatialInfo(zone);
-  const preview = getQuickCoolingPreview(zone);
   return `
     <div class="hl-tooltip-card">
       <strong class="hl-tooltip-title">${escapeHtml(zone.zone_name)}</strong>
       <span>Center ${spatial.centerLabel}</span>
-      <span>Spread ~${spatial.spanLabel} \u00b7 halo ~${spatial.outerRadiusMeters} m</span>
-      <strong class="hl-tooltip-cooling">
-        Preview: -${preview.tempDrop.toFixed(2)}\u00b0C \u00b7 -${preview.scoreDrop.toFixed(1)} score
-      </strong>
+      <span>Spread ~${spatial.spanLabel}, halo ~${spatial.outerRadiusMeters} m</span>
+      <strong class="hl-tooltip-cooling">Click for details and cooling preview</strong>
     </div>`;
 }
 
@@ -343,6 +340,9 @@ function initMap() {
     attribution: "&copy; OpenStreetMap contributors",
   }).addTo(map);
   zoneLayer = L.layerGroup().addTo(map);
+  candidateLayer = L.layerGroup().addTo(map);
+  map.createPane("interventions").style.zIndex = 450;
+  interventionLayer = L.layerGroup().addTo(map);
   map.on("popupopen", (event) => {
     const popupElement = event.popup.getElement();
     setTimeout(() => {
@@ -357,6 +357,7 @@ function initMap() {
           : 0;
       if (verticalPan) map.panBy([0, -verticalPan], { animate: false });
     }, 300);
+    fillPopupPreview(popupElement);
     const focusButton = popupElement?.querySelector(".hl-popup-focus");
     if (!focusButton) return;
     focusButton.addEventListener("click", (clickEvent) => {
@@ -379,12 +380,7 @@ function renderMapZones() {
     const intensity = Math.min(1, Math.max(0.35, score / 100));
     const rect = L.rectangle(
       [[b.south, b.west], [b.north, b.east]],
-      {
-        color,
-        weight: zone.zone_id === activeZoneId ? 3 : 1.5,
-        fillColor: color,
-        fillOpacity: 0.22,
-      }
+      { color, weight: 1.5, fillColor: color, fillOpacity: 0.22 }
     );
     rect._hlZoneId = zone.zone_id;
     rect.bindPopup(buildPopupHtml(zone), {
@@ -405,14 +401,8 @@ function renderMapZones() {
       els.zoneSelect.value = zone.zone_id;
       renderZoneDetails(zone);
       renderWardRanking();
-      zoneLayer.eachLayer((layer) => {
-        if (layer._hlZoneId) {
-          layer.setStyle({ weight: layer._hlZoneId === activeZoneId ? 3 : 1.5 });
-        }
-      });
       map.panTo(center);
-      await runSimulation();
-      if (comparisonLoaded) await compareScenarios(false);
+      await activateZone(zone.zone_id);
     });
     rect.addTo(zoneLayer);
 
@@ -421,17 +411,280 @@ function renderMapZones() {
       { radius: haloRadius, opacity: 0.075 },
       { radius: haloRadius * 0.55, opacity: 0.14 },
     ].forEach((halo) => {
-      L.circle(center, {
+      const circle = L.circle(center, {
         radius: halo.radius,
         stroke: false,
         fillColor: color,
         fillOpacity: halo.opacity * intensity,
         interactive: false,
         bubblingMouseEvents: false,
-      }).addTo(zoneLayer);
+      });
+      circle._hlHaloZoneId = zone.zone_id;
+      circle.addTo(zoneLayer);
     });
   });
   renderWardRanking();
+  paintMap();
+}
+
+function currentSim() {
+  return lastSim && lastSimZoneId === activeZoneId ? lastSim : null;
+}
+
+function paintMap() {
+  if (!zoneLayer) return;
+  const sim = currentSim();
+  zoneLayer.eachLayer((layer) => {
+    const zoneId = layer._hlZoneId || layer._hlHaloZoneId;
+    const zone = zonesData.find((item) => item.zone_id === zoneId);
+    if (!zone) return;
+    const isActive = zoneId === activeZoneId;
+    const simulated = isActive && mapMode !== "before" && sim;
+    const color = heatColor(simulated ? sim.simulated_hotspot_score : zone.hotspot_score);
+    if (layer._hlHaloZoneId) {
+      layer.setStyle({ fillColor: color });
+      return;
+    }
+    const cooled = simulated && Number(sim.temp_drop_c) >= 0.005;
+    layer.setStyle({
+      color: cooled && mapMode === "diff" ? "#0b7285" : color,
+      fillColor: color,
+      weight: isActive ? (simulated ? 4 : 3) : 1.5,
+      dashArray: cooled ? "8 6" : null,
+      fillOpacity: simulated ? 0.32 : 0.22,
+    });
+  });
+  map.getContainer().classList.toggle("show-simulated", mapMode !== "before");
+  renderInterventions();
+}
+
+// Illustrative placement only: scaled from the API's sim.applied, no scoring here.
+function renderInterventions() {
+  interventionLayer.clearLayers();
+  const sim = currentSim();
+  const zone = zonesData.find((item) => item.zone_id === activeZoneId);
+  const applied = mapMode !== "before" ? sim?.applied : null;
+  els.interventionLegend.hidden = !applied;
+  if (!applied || !zone?.bbox) return;
+  let { south, north, west, east } = zone.bbox;
+  [south, north, west, east] = [south, north, west, east].map(Number);
+  const site = selectedSite();
+  if (site) {
+    const dy = (north - south) * 0.22;
+    const dx = (east - west) * 0.22;
+    [south, north] = [Math.max(south, site.lat - dy), Math.min(north, site.lat + dy)];
+    [west, east] = [Math.max(west, site.lon - dx), Math.min(east, site.lon + dx)];
+  }
+  const h = north - south;
+  const w = east - west;
+  const seed = [...`${activeZoneId}${selectedCandidateId || ""}`].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+  // Low-discrepancy points: raising a percentage adds shapes without moving existing ones.
+  const point = (i, offset, inset) => [
+    south + h * (inset + (1 - 2 * inset) * ((seed * 0.137 + offset + (i + 1) * 0.7548777) % 1)),
+    west + w * (inset + (1 - 2 * inset) * ((seed * 0.219 + offset + (i + 1) * 0.5698403) % 1)),
+  ];
+  const add = (layer, text) => layer.bindTooltip(text, { sticky: true }).addTo(interventionLayer);
+  const pane = "interventions";
+
+  const tree = Number(applied.tree_pct) || 0;
+  const radius = Math.min(h, w) * 111320 * 0.022 * (1 + tree / 100);
+  for (let i = 0; i < Math.ceil(tree * 0.36); i += 1) {
+    add(L.circle(point(i, 0, 0.08), { pane, radius, color: "#1b7f4b", weight: 1.5, fillColor: "#2ecc71", fillOpacity: 0.55 }),
+      `Added Tree Canopy (+${tree}%)`);
+  }
+
+  const roof = Number(applied.cool_roof_pct) || 0;
+  const size = 0.022 * (1 + roof / 100);
+  for (let i = 0; i < Math.ceil(roof * 0.22); i += 1) {
+    const [lat, lon] = point(i, 0.41, 0.2);
+    add(L.rectangle([[lat - h * size, lon - w * size], [lat + h * size, lon + w * size]],
+      { pane, color: "#0288d1", weight: 2, dashArray: "4 3", fillColor: "#e0f7fa", fillOpacity: 0.85 }),
+      `Cool Roof Coating (+${roof}%)`);
+  }
+
+  const shade = Number(applied.shade_pct) || 0;
+  const half = 0.18 + 0.25 * (shade / 100);
+  const lanes = [0.5, 0.3, 0.7, 0.18, 0.82, 0.4];
+  for (let i = 0; i < Math.ceil(shade * 0.06); i += 1) {
+    const across = i % 2 === 0;
+    const lane = lanes[i % lanes.length];
+    const line = across
+      ? [[south + h * lane, west + w * (0.5 - half)], [south + h * lane, west + w * (0.5 + half)]]
+      : [[south + h * (0.5 - half), west + w * lane], [south + h * (0.5 + half), west + w * lane]];
+    const text = `Shade Corridor (+${shade}%)`;
+    add(L.polyline(line, { pane, color: "#7b3fa0", weight: 9, opacity: 0.7 }), text);
+    add(L.polyline(line, { pane, color: "#e9d8fd", weight: 2, dashArray: "6 8" }), text);
+  }
+}
+
+function renderDiff() {
+  els.diffStrip.hidden = mapMode !== "diff";
+  if (els.diffStrip.hidden) return;
+  const sim = currentSim();
+  if (!sim) {
+    els.diffStrip.textContent = "Simulation not available yet.";
+    return;
+  }
+  const savings = Number(sim.estimated_electricity_savings_pct) || 0;
+  const cells = [
+    ["Baseline", `${sim.before_after.before.temp_c}\u00b0C, score ${sim.before_after.before.hotspot_score}`],
+    ["Simulated", `${sim.before_after.after.temp_c}\u00b0C, score ${sim.before_after.after.hotspot_score}`],
+    ["Temperature drop", formatDrop(sim.temp_drop_c)],
+    ["Score shift", `${sim.baseline_hotspot_score} -> ${sim.simulated_hotspot_score}`],
+    ["Electricity savings", `+${savings.toFixed(1)}%`],
+  ];
+  els.diffStrip.innerHTML = cells
+    .map(([label, value]) => `<div><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`)
+    .join("");
+}
+
+function setMapMode(mode) {
+  mapMode = mode;
+  document.querySelectorAll("[data-map-mode]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.mapMode === mode));
+  });
+  paintMap();
+  renderDiff();
+}
+
+function selectedSite() {
+  return candidateSites.find((site) => site.id === selectedCandidateId) || null;
+}
+
+function activeCaps() {
+  return selectedSite()?.feasibility_caps || wardCaps;
+}
+
+function applyCaps() {
+  const caps = activeCaps();
+  SLIDERS.forEach(({ el, capKey }) => {
+    const cap = Number(caps?.[capKey]);
+    el.max = caps && Number.isFinite(cap) ? cap : 100;
+  });
+  updateSliderFeedback();
+}
+
+function updateSliderFeedback() {
+  const hasCaps = Boolean(activeCaps());
+  SLIDERS.forEach(({ el, val, badge, key }) => {
+    val.textContent = hasCaps ? `${el.value}% / ${el.max}% max` : `${el.value}%`;
+    const atMax = hasCaps && Number(el.value) >= Number(el.max);
+    badge.hidden = !(capFlags?.[key] === true || atMax);
+  });
+}
+
+function capsText(caps) {
+  return `Trees ${caps?.max_tree_pct ?? "--"}%, roofs ${caps?.max_cool_roof_pct ?? "--"}%, shade ${caps?.max_shade_pct ?? "--"}%`;
+}
+
+function updateSiteContext() {
+  const site = selectedSite();
+  const zone = zonesData.find((item) => item.zone_id === activeZoneId);
+  const info = site ? TYPE_INFO[site.type] : null;
+  els.siteBanner.hidden = !site;
+  els.siteBannerText.textContent = site ? `Target Site: ${site.name}` : "";
+  els.siteExplain.hidden = !site;
+  els.siteExplain.textContent = site && info
+    ? `${site.name}: ${info.role} ${info.causeLabel} accounts for ${zone?.cause_breakdown?.[info.cause] ?? "--"}% of this ward's breakdown.`
+    : "";
+  document.querySelectorAll("[data-cause]").forEach((row) => {
+    row.classList.toggle("cause-focus", row.dataset.cause === info?.cause);
+  });
+  candidateMarkers.forEach((marker, id) => {
+    marker.getElement()?.classList.toggle("is-selected", id === selectedCandidateId);
+  });
+}
+
+function renderCandidates() {
+  candidateLayer.clearLayers();
+  candidateMarkers.clear();
+  const zone = zonesData.find((item) => item.zone_id === activeZoneId);
+  candidateSites.forEach((site) => {
+    const info = TYPE_INFO[site.type];
+    if (!info || !Number.isFinite(site.lat) || !Number.isFinite(site.lon)) return;
+    const marker = L.marker([site.lat, site.lon], {
+      title: `${info.label}: ${site.name}`,
+      zIndexOffset: 500,
+      icon: L.divIcon({
+        className: `candidate-marker candidate-${site.type}`,
+        html: `<span><b>${info.glyph}</b></span>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+      }),
+    });
+    marker.bindPopup(
+      `<div class="candidate-popup">
+        <strong>${escapeHtml(site.name)}</strong>
+        <p>${info.label}</p>
+        <p>${info.role}</p>
+        <p>${info.causeLabel}: ${escapeHtml(zone?.cause_breakdown?.[info.cause] ?? "--")}%</p>
+        <p>Eligible caps: ${escapeHtml(capsText(site.feasibility_caps))}</p>
+      </div>`,
+      { maxWidth: 240 }
+    );
+    marker.on("click", () => selectCandidate(site.id));
+    marker.addTo(candidateLayer);
+    candidateMarkers.set(site.id, marker);
+  });
+  updateSiteContext();
+}
+
+function selectCandidate(id) {
+  selectedCandidateId = id;
+  capFlags = null;
+  activeScenarioKey = null;
+  applyCaps();
+  updateSiteContext();
+  runSimulation();
+}
+
+async function loadZoneDetail(zoneId, force = false) {
+  if (zoneId !== detailZoneId) {
+    detailZoneId = null;
+    selectedCandidateId = null;
+    wardCaps = null;
+    candidateSites = [];
+    lastSim = null;
+    capFlags = null;
+    applyCaps();
+    renderCandidates();
+    paintMap();
+    renderDiff();
+  } else if (!force) {
+    return;
+  }
+
+  let detail;
+  let fetched = false;
+  try {
+    const res = await fetch(`${API_BASE}/zones/${encodeURIComponent(zoneId)}`);
+    if (!res.ok) throw new Error("Zone detail unavailable");
+    detail = await res.json();
+    fetched = true;
+  } catch (err) {
+    detail = zonesData.find((zone) => zone.zone_id === zoneId);
+    fetched = customZones.has(zoneId);
+  }
+  if (zoneId !== activeZoneId || !detail) return;
+  if (!fetched && zoneId === detailZoneId) return;
+
+  detailZoneId = fetched ? zoneId : null;
+  wardCaps = detail.feasibility_caps || null;
+  const sites = detail.candidate_sites || [];
+  if (JSON.stringify(sites) !== JSON.stringify(candidateSites)) {
+    candidateSites = sites;
+    renderCandidates();
+  }
+  applyCaps();
+}
+
+async function activateZone(zoneId) {
+  updateSiteContext();
+  paintMap();
+  await loadZoneDetail(zoneId);
+  if (zoneId !== activeZoneId) return;
+  await runSimulation();
+  if (comparisonLoaded) await compareScenarios(false);
 }
 
 function renderWardRanking() {
@@ -443,12 +696,12 @@ function renderWardRanking() {
     if (zone.zone_id === activeZoneId) tr.className = "selected";
     const risk = getRiskLevel(zone.hotspot_score);
     tr.innerHTML =
-      `<td><strong>${zone.zone_name}</strong></td>` +
+      `<td><strong>${escapeHtml(zone.zone_name)}</strong></td>` +
       `<td>${zone.hotspot_score} / 100 <span class="risk-badge ${risk.cssClass}">${risk.label}</span></td>` +
       `<td>${zone.current_temp_c}\u00b0C</td>` +
       `<td>+${zone.uhi_uplift_c}\u00b0C</td>` +
-      `<td>${zone.primary_cause}</td>` +
-      `<td>${zone.data_sources?.cache_status || "unknown"}</td>`;
+      `<td>${escapeHtml(zone.primary_cause)}</td>` +
+      `<td>${escapeHtml(zone.data_sources?.cache_status || "unknown")}</td>`;
     tr.addEventListener("click", () => selectZone(zone.zone_id, true, true));
     els.wardRankingBody.appendChild(tr);
   });
@@ -468,6 +721,43 @@ function renderZoneDetails(zone) {
   els.causeRoad.textContent = `${zone.cause_breakdown.road_asphalt_pct}%`;
   els.causeGreen.textContent = `${zone.cause_breakdown.green_deficit_pct}%`;
   renderDriverBreakdown(zone);
+  renderWeather(zone);
+  const { lat, lon } = getZoneSpatialInfo(zone);
+  document.querySelectorAll(".gmaps-link").forEach((link) => {
+    link.href = `https://www.google.com/maps/@${lat},${lon},15z`;
+  });
+}
+
+function renderWeather(zone) {
+  const weather = zone.current_weather || zone.weather || zone.baseline_weather || {};
+  const temp = Number(zone.current_temp_c ?? weather.temperature_c);
+  const radiation = Number(weather.shortwave_radiation_wm2);
+  const wind = Number(weather.wind_speed_kmh);
+  const cloud = Number(weather.cloud_cover_pct);
+  let kind = "sunny";
+  let label = "Sunny / clear";
+  if (!Number.isFinite(temp)) {
+    kind = "unknown";
+    label = "Weather unavailable";
+  } else if (temp >= 34 || radiation >= 750) {
+    kind = "heat";
+    label = "High heat";
+  } else if (wind >= 18) {
+    kind = "windy";
+    label = "Windy";
+  } else if (cloud >= 70) {
+    kind = "cloudy";
+    label = "Overcast";
+  } else if (cloud >= 30 || (radiation > 0 && radiation < 300)) {
+    kind = "cloudy";
+    label = "Partly cloudy";
+  } else if (radiation === 0) {
+    label = "Clear";
+  }
+  els.weatherWidget.className = `weather-widget weather-${kind}`;
+  els.weatherTemp.textContent = Number.isFinite(temp) ? `${temp.toFixed(1)}\u00b0C` : "--\u00b0C";
+  els.weatherPlace.textContent = zone.zone_name;
+  els.weatherCondition.textContent = label;
 }
 
 function renderDriverBreakdown(zone) {
@@ -475,21 +765,9 @@ function renderDriverBreakdown(zone) {
   const causes = zone.cause_breakdown || {};
   const weather = zone.baseline_weather || {};
   const drivers = [
-    {
-      label: "Building Mass",
-      value: Number(causes.building_mass_pct) || 0,
-      color: "#d95d39",
-    },
-    {
-      label: "Road / Impervious",
-      value: Number(causes.road_asphalt_pct) || 0,
-      color: "#f77f00",
-    },
-    {
-      label: "Canopy Deficit",
-      value: Number(causes.green_deficit_pct) || 0,
-      color: "#2a9d8f",
-    },
+    { label: "Building Mass", value: Number(causes.building_mass_pct) || 0, color: "#d95d39" },
+    { label: "Road / Impervious", value: Number(causes.road_asphalt_pct) || 0, color: "#f77f00" },
+    { label: "Canopy Deficit", value: Number(causes.green_deficit_pct) || 0, color: "#2a9d8f" },
     {
       label: "Ambient Heat",
       value: Math.min(100, Math.max(0, (Number(weather.temperature_c) || 0) * 2.5)),
@@ -512,41 +790,51 @@ function renderDriverBreakdown(zone) {
   });
 }
 
+async function requestSimulation(body) {
+  const res = await fetch(`${API_BASE}/simulate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error("Simulation unavailable");
+  return res.json();
+}
+
 async function runSimulation() {
   if (!activeZoneId) return;
-  const treePct = Number(els.treeSlider.value);
-  const roofPct = Number(els.roofSlider.value);
-  const shadePct = Number(els.shadeSlider.value);
-  els.treeVal.textContent = treePct;
-  els.roofVal.textContent = roofPct;
-  els.shadeVal.textContent = shadePct;
+  const zoneId = activeZoneId;
+  const seq = ++simSeq;
+  capFlags = null;
+  updateSliderFeedback();
 
   try {
-    const res = await fetch(`${API_BASE}/simulate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        zone_id: activeZoneId,
-        tree_pct: treePct,
-        cool_roof_pct: roofPct,
-        shade_pct: shadePct,
-      }),
+    const sim = await requestSimulation({
+      zone_id: zoneId,
+      tree_pct: Number(els.treeSlider.value),
+      cool_roof_pct: Number(els.roofSlider.value),
+      shade_pct: Number(els.shadeSlider.value),
+      candidate_id: selectedCandidateId,
     });
-    if (!res.ok) throw new Error("Simulation unavailable");
-    const sim = await res.json();
+    if (seq !== simSeq || zoneId !== activeZoneId) return;
+    lastSim = sim;
+    lastSimZoneId = zoneId;
+    capFlags = sim.cap_reached || null;
     els.beforeTemp.textContent = `${sim.before_after.before.temp_c}\u00b0C`;
     els.beforeScore.textContent = `${sim.before_after.before.hotspot_score}`;
     els.afterTemp.textContent = `${sim.before_after.after.temp_c}\u00b0C`;
     els.afterScore.textContent = `${sim.before_after.after.hotspot_score}`;
-    const numericDrop = Number(sim.temp_drop_c) || 0;
-    els.tempDrop.textContent =
-      Math.abs(numericDrop) < 0.005
-        ? "0\u00b0C"
-        : `-${Math.abs(numericDrop).toFixed(2)}\u00b0C`;
+    els.tempDrop.textContent = formatDrop(sim.temp_drop_c);
     els.elecSavings.textContent = `${sim.estimated_electricity_savings_pct}%`;
   } catch (err) {
+    if (seq !== simSeq) return;
+    lastSim = null;
+    [els.beforeTemp, els.beforeScore, els.afterTemp, els.afterScore, els.tempDrop, els.elecSavings]
+      .forEach((element) => { element.textContent = "--"; });
     els.scenarioStatus.textContent = "Simulation unavailable while the API is waking up.";
   }
+  updateSliderFeedback();
+  paintMap();
+  renderDiff();
 }
 
 async function selectZone(zoneId, panMap = false, fitMap = false) {
@@ -564,8 +852,7 @@ async function selectZone(zoneId, panMap = false, fitMap = false) {
       ], { padding: [20, 20] });
     }
   }
-  await runSimulation();
-  if (comparisonLoaded) await compareScenarios(false);
+  await activateZone(zoneId);
 }
 
 function updateLastUpdated(timestamp) {
@@ -597,10 +884,22 @@ function presetScenarios() {
   ];
 }
 
+function applyScenario(scenario, row) {
+  activeScenarioKey = scenario.name;
+  els.scenarioTableBody.querySelectorAll("tr").forEach((tr) => {
+    tr.classList.toggle("selected", tr === row);
+  });
+  els.treeSlider.value = scenario.tree_pct;
+  els.roofSlider.value = scenario.cool_roof_pct;
+  els.shadeSlider.value = scenario.shade_pct;
+  runSimulation();
+}
+
 async function compareScenarios(usePinned = false, animateRows = false) {
   if (isComparing || !activeZoneId) return;
   isComparing = true;
   comparisonLoaded = true;
+  const zoneId = activeZoneId;
   els.comparePresetsBtn.disabled = true;
   els.pinScenarioBtn.disabled = true;
   els.scenarioStatus.textContent = "Comparing scenarios...";
@@ -614,7 +913,7 @@ async function compareScenarios(usePinned = false, animateRows = false) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        zone_id: activeZoneId,
+        zone_id: zoneId,
         scenarios: scenarios.map(({ tree_pct, cool_roof_pct, shade_pct }) => ({
           tree_pct,
           cool_roof_pct,
@@ -629,7 +928,7 @@ async function compareScenarios(usePinned = false, animateRows = false) {
 
     const ranked = results.map((result, index) => ({
       result,
-      name: scenarios[index].name,
+      scenario: scenarios[index],
     })).sort((a, b) =>
       a.result.simulated_hotspot_score - b.result.simulated_hotspot_score
     );
@@ -640,29 +939,37 @@ async function compareScenarios(usePinned = false, animateRows = false) {
     );
     els.scenarioTableBody.innerHTML = "";
 
-    ranked.forEach(({ result, name }) => {
+    ranked.forEach(({ result, scenario }) => {
       const tr = document.createElement("tr");
       if (animateRows) tr.classList.add("compare-row-enter");
+      if (scenario.name === activeScenarioKey) tr.classList.add("selected");
+      tr.tabIndex = 0;
       const mix = result.interventions;
       const isTop = result.simulated_hotspot_score === bestScore;
       const tempDrop = Number(result.temp_drop_c) || 0;
       const barWidth = bestTempDrop > 0
         ? Math.round((tempDrop / bestTempDrop) * 100)
         : 0;
-      const scoreReduction = Number(result.score_reduction) || 0;
       tr.innerHTML =
-        `<td><strong>${name}</strong>${isTop ? '<span class="top-cooling-badge">Top Cooling</span>' : ""}</td>` +
+        `<td><strong>${scenario.name}</strong>${isTop ? '<span class="top-cooling-badge">Top Cooling</span>' : ""}</td>` +
         `<td>${mix.tree_pct}% / ${mix.cool_roof_pct}% / ${mix.shade_pct}%</td>` +
-        `<td>${result.simulated_hotspot_score} (-${scoreReduction})</td>` +
-        `<td>${result.simulated_temp_c}\u00b0C (-${tempDrop.toFixed(2)}\u00b0C)` +
-        `<div class="compare-bar-track" aria-label="${tempDrop.toFixed(2)} degrees Celsius reduction"><div class="compare-bar-fill"></div></div></td>`;
+        `<td>${result.simulated_hotspot_score} (${formatScoreChange(result.score_reduction)})</td>` +
+        `<td>${result.simulated_temp_c}\u00b0C (${formatDrop(tempDrop)})` +
+        `<div class="compare-bar-track" aria-label="Temperature change ${formatDrop(tempDrop)}"><div class="compare-bar-fill"></div></div></td>`;
+      tr.addEventListener("click", () => applyScenario(scenario, tr));
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          applyScenario(scenario, tr);
+        }
+      });
       els.scenarioTableBody.appendChild(tr);
       requestAnimationFrame(() => {
         const fill = tr.querySelector(".compare-bar-fill");
         if (fill) fill.style.width = `${barWidth}%`;
       });
     });
-    els.scenarioStatus.textContent = `Compared ${ranked.length} scenarios for ${payload.zone_name}.`;
+    els.scenarioStatus.textContent = `Compared ${ranked.length} ward-wide scenarios for ${payload.zone_name}. Select a row to show it on the map.`;
   } catch (err) {
     els.scenarioStatus.textContent = "Comparison unavailable while the API is waking up.";
   } finally {
@@ -670,6 +977,7 @@ async function compareScenarios(usePinned = false, animateRows = false) {
     els.comparePresetsBtn.disabled = false;
     els.pinScenarioBtn.disabled = false;
   }
+  if (zoneId !== activeZoneId) await compareScenarios(usePinned);
 }
 
 async function syncZones(forceRefresh = false) {
@@ -678,13 +986,16 @@ async function syncZones(forceRefresh = false) {
   const selectedZoneId = activeZoneId;
   if (forceRefresh) {
     els.refreshNowBtn.disabled = true;
+    els.quickRefreshBtn.disabled = true;
     els.refreshNowBtn.textContent = "Refreshing...";
+  }
+  if (forceRefresh || !initialLoadComplete) {
+    setStatusState("syncing", "Syncing / Cold Start");
   }
 
   try {
     const healthRes = await fetch(`${API_BASE}/health`);
     if (!healthRes.ok) throw new Error("Health check failed");
-    setStatusState("live", "Live Open-Meteo");
     els.apiStatus.title = `Connected to ${API_BASE}`;
 
     const url = forceRefresh ? `${API_BASE}/refresh` : `${API_BASE}/zones`;
@@ -693,14 +1004,11 @@ async function syncZones(forceRefresh = false) {
     const payload = await zonesRes.json();
     zonesData = payload.zones || [];
 
-    const priorSelection = selectedZoneId || els.zoneSelect.value;
-    els.zoneSelect.innerHTML = "";
-    zonesData.forEach((zone) => {
-      const opt = document.createElement("option");
-      opt.value = zone.zone_id;
-      opt.textContent = `${zone.zone_name} (${zone.hotspot_score}/100)`;
-      els.zoneSelect.appendChild(opt);
+    const priorSelection = activeZoneId || selectedZoneId || els.zoneSelect.value;
+    customZones.forEach((zone, id) => {
+      if (!zonesData.some((item) => item.zone_id === id)) zonesData.push(zone);
     });
+    fillZoneSelect();
 
     if (zonesData.length > 0) {
       const retained = zonesData.find((zone) => zone.zone_id === priorSelection);
@@ -712,11 +1020,10 @@ async function syncZones(forceRefresh = false) {
       const cacheStatus = zone?.data_sources?.cache_status;
       if (cacheStatus === "fresh-live") {
         setStatusState("live", "Live Open-Meteo");
-      } else if (cacheStatus === "stale-fallback" || cacheStatus === "seeded-baseline") {
-        setStatusState("cached", "Cached");
       } else {
         setStatusState("cached", "Cached");
       }
+      await loadZoneDetail(activeZoneId, forceRefresh);
       await runSimulation();
       if (comparisonLoaded) await compareScenarios(pinnedScenarios.length > 0);
       if (!initialLoadComplete) {
@@ -724,6 +1031,8 @@ async function syncZones(forceRefresh = false) {
         if (center) map.setView([center.lat, center.lon], 14);
         initialLoadComplete = true;
       }
+    } else {
+      setStatusState("cached", "Cached");
     }
     updateLastUpdated(payload.last_updated_utc);
   } catch (err) {
@@ -734,8 +1043,60 @@ async function syncZones(forceRefresh = false) {
     isSyncing = false;
     if (forceRefresh) {
       els.refreshNowBtn.disabled = false;
+      els.quickRefreshBtn.disabled = false;
       els.refreshNowBtn.textContent = "Refresh";
     }
+  }
+}
+
+function fillZoneSelect() {
+  els.zoneSelect.innerHTML = "";
+  zonesData.forEach((zone) => {
+    const opt = document.createElement("option");
+    opt.value = zone.zone_id;
+    opt.textContent = `${zone.zone_name} (${zone.hotspot_score}/100)`;
+    els.zoneSelect.appendChild(opt);
+  });
+}
+
+function openPanel(id) {
+  document.querySelectorAll(".drawer").forEach((panel) => { panel.hidden = panel.id !== id; });
+  document.querySelectorAll("[data-panel]").forEach((button) => {
+    button.setAttribute("aria-expanded", String(button.dataset.panel === id));
+  });
+}
+
+async function analyzeLink(event) {
+  event.preventDefault();
+  const note = els.placeStatus;
+  note.className = "";
+  note.textContent = "Analyzing area...";
+  els.analyzeBtn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/zones/from-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: els.placeUrl.value.trim(), name: els.placeName.value.trim() }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(typeof payload.detail === "string" ? payload.detail : "That link could not be analyzed. Use a full Google Maps link that shows a location.");
+    }
+    const zone = payload.zone || payload;
+    if (!zone.zone_id || !zone.bbox || !zone.cause_breakdown) throw new Error("The server returned incomplete area data.");
+    customZones.set(zone.zone_id, zone);
+    const index = zonesData.findIndex((item) => item.zone_id === zone.zone_id);
+    if (index < 0) zonesData.push(zone);
+    else zonesData[index] = zone;
+    fillZoneSelect();
+    detailZoneId = null;
+    await selectZone(zone.zone_id, false, true);
+    note.textContent = "Analyzed custom area \u2014 caps calculated for this location";
+  } catch (err) {
+    note.className = "error";
+    note.textContent = err instanceof TypeError ? "Can\u2019t reach the API. Check the connection and try again." : err.message;
+  } finally {
+    els.analyzeBtn.disabled = false;
   }
 }
 
@@ -746,14 +1107,21 @@ async function boot() {
 }
 
 els.zoneSelect.addEventListener("change", (e) => selectZone(e.target.value, true));
-[els.treeSlider, els.roofSlider, els.shadeSlider].forEach((slider) => {
-  slider.addEventListener("input", runSimulation);
+SLIDERS.forEach(({ el }) => {
+  el.addEventListener("input", () => {
+    activeScenarioKey = null;
+    els.scenarioTableBody.querySelectorAll("tr.selected").forEach((tr) => tr.classList.remove("selected"));
+    runSimulation();
+  });
 });
 els.resetBtn.addEventListener("click", () => {
-  els.treeSlider.value = 0;
-  els.roofSlider.value = 0;
-  els.shadeSlider.value = 0;
+  SLIDERS.forEach(({ el }) => { el.value = 0; });
+  activeScenarioKey = null;
   runSimulation();
+});
+els.wardWideBtn.addEventListener("click", () => {
+  map.closePopup();
+  selectCandidate(null);
 });
 els.refreshNowBtn.addEventListener("click", () => syncZones(true));
 els.comparePresetsBtn.addEventListener("click", () => compareScenarios(false, true));
@@ -768,8 +1136,28 @@ els.pinScenarioBtn.addEventListener("click", () => {
     cool_roof_pct: Number(els.roofSlider.value),
     shade_pct: Number(els.shadeSlider.value),
   });
-  els.scenarioStatus.textContent = `${pinnedScenarios.length} pinned scenario${pinnedScenarios.length === 1 ? "" : "s"} ready.`;
+  activeScenarioKey = pinnedScenarios[pinnedScenarios.length - 1].name;
   compareScenarios(true, true);
+});
+
+document.querySelectorAll("[data-map-mode]").forEach((button) => {
+  button.addEventListener("click", () => setMapMode(button.dataset.mapMode));
+});
+document.querySelectorAll("[data-panel]").forEach((button) => {
+  button.addEventListener("click", () => {
+    openPanel(button.getAttribute("aria-expanded") === "true" ? null : button.dataset.panel);
+  });
+});
+document.querySelectorAll(".drawer-close").forEach((button) => {
+  button.addEventListener("click", () => openPanel(null));
+});
+els.placeForm.addEventListener("submit", analyzeLink);
+els.quickRefreshBtn.addEventListener("click", () => syncZones(true));
+els.quickToggleBtn.addEventListener("click", () => {
+  setMapMode(mapMode === "before" ? "after" : "before");
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") openPanel(null);
 });
 
 document.addEventListener("visibilitychange", () => {

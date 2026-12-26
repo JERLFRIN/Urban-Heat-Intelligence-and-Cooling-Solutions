@@ -102,6 +102,8 @@ def normalize_zone(raw: dict[str, Any], index: int = 0, used_ids: set[str] | Non
     }
     if isinstance(raw.get("data_sources"), dict):
         normalized["data_sources"] = raw["data_sources"]
+    if isinstance(raw.get("feasibility_caps"), dict):
+        normalized["feasibility_caps"] = raw["feasibility_caps"]
     return normalized
 
 
@@ -143,6 +145,42 @@ def _risk_tier(score: float) -> str:
     if score >= 30.0:
         return "Moderate"
     return "Low"
+
+
+def compute_feasibility_caps(urban_features: dict[str, Any], bbox: dict[str, Any]) -> dict[str, float]:
+    south = _to_float(bbox.get("south"))
+    north = _to_float(bbox.get("north"))
+    west = _to_float(bbox.get("west"))
+    east = _to_float(bbox.get("east"))
+    lat_km = abs(north - south) * 111.32
+    lon_km = abs(east - west) * 111.32 * abs(math.cos(math.radians((north + south) / 2.0)))
+    area_km2 = max(0.25, lat_km * lon_km)
+
+    buildings = _to_non_neg_int(urban_features.get("buildings"))
+    roads = _to_non_neg_int(urban_features.get("roads"))
+    greens = _to_non_neg_int(urban_features.get("green_spaces"))
+    sensitive = _to_non_neg_int(urban_features.get("schools_hospitals"))
+
+    buildings_per_km2 = buildings / area_km2
+    roads_per_km2 = roads / area_km2
+    greens_per_km2 = greens / area_km2
+    built_total = buildings + roads
+
+    # Saturating 0-1 loads; the added constant is the density giving a load of 0.5.
+    building_load = buildings_per_km2 / (buildings_per_km2 + 300.0)
+    road_load = roads_per_km2 / (roads_per_km2 + 80.0)
+    green_availability = greens_per_km2 / (greens_per_km2 + 4.0)
+    rooftop_share = buildings / max(1, built_total)
+
+    max_tree = 38.0 - 22.0 * building_load - 4.0 * road_load + 12.0 * green_availability
+    max_roof = 20.0 + 40.0 * building_load + 15.0 * rooftop_share
+    max_shade = 15.0 + 28.0 * road_load + min(12.0, 1.5 * sensitive)
+
+    return {
+        "max_tree_pct": round(_clamp(max_tree, 12.0, 45.0), 1),
+        "max_cool_roof_pct": round(_clamp(max_roof, 20.0, 75.0), 1),
+        "max_shade_pct": round(_clamp(max_shade, 15.0, 55.0), 1),
+    }
 
 
 def score_zone(zone: dict[str, Any]) -> dict[str, Any]:
@@ -225,6 +263,15 @@ def score_zone(zone: dict[str, Any]) -> dict[str, Any]:
         f"led by {primary_cause.lower()}."
     )
 
+    if isinstance(zone.get("feasibility_caps"), dict):
+        feasibility_caps = zone["feasibility_caps"]
+    else:
+        feasibility_caps = compute_feasibility_caps(features, norm.get("bbox") or {})
+        # Explicit flat caps on the input still win over computed values.
+        for key in feasibility_caps:
+            if zone.get(key) is not None:
+                feasibility_caps[key] = _clamp(_to_float(zone[key], feasibility_caps[key]), 0.0, 100.0)
+
     scored = dict(norm)
     scored.update(
         {
@@ -238,6 +285,7 @@ def score_zone(zone: dict[str, Any]) -> dict[str, Any]:
             "sensitive_sites": {"schools_hospitals": sensitive},
             "recommended_actions": actions[:3],
             "summary": summary,
+            "feasibility_caps": feasibility_caps,
         }
     )
     return scored
@@ -262,10 +310,10 @@ def _resolve_feasibility_caps(
     def _cap_value(key: str, default: float) -> float:
         if key in cand_caps:
             return _clamp(_to_float(cand_caps.get(key), default), 0.0, 100.0)
-        if key in zone_caps:
-            return _clamp(_to_float(zone_caps.get(key), default), 0.0, 100.0)
         if key in source:
             return _clamp(_to_float(source.get(key), default), 0.0, 100.0)
+        if key in zone_caps:
+            return _clamp(_to_float(zone_caps.get(key), default), 0.0, 100.0)
         if key in zone:
             return _clamp(_to_float(zone.get(key), default), 0.0, 100.0)
         return default
@@ -384,11 +432,11 @@ def simulate_cooling(
     return {
         "zone_id": scored["zone_id"],
         "zone_name": scored["zone_name"],
-            "candidate_id": (candidate or {}).get("id") if isinstance(candidate, dict) else None,
-            "requested": requested,
-            "applied": applied,
-            "caps": caps,
-            "cap_reached": cap_reached,
+        "candidate_id": (candidate or {}).get("id") if isinstance(candidate, dict) else None,
+        "requested": requested,
+        "applied": applied,
+        "caps": caps,
+        "cap_reached": cap_reached,
         "interventions": {
             "tree_pct": t_pct,
             "cool_roof_pct": r_pct,

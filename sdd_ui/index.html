@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -12,7 +12,7 @@
   />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body id="pageTop">
   <header class="topbar">
     <div class="brand-lockup">
       <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
@@ -30,6 +30,7 @@
       </div>
     </div>
     <div class="header-status">
+      <a class="gmaps-link gmaps-top" target="_blank" rel="noopener noreferrer" title="Open ward in Google Maps" aria-label="Open ward in Google Maps">📍</a>
       <div id="apiStatus" class="status-pill" title="Connecting to API">
         <span class="status-dot" aria-hidden="true"></span>
         <span id="apiStatusText">Connecting...</span>
@@ -41,9 +42,8 @@
     </div>
   </header>
 
-  <main class="layout">
-    <section class="map-panel">
-      <div class="map-shell">
+  <main class="workspace">
+<div class="map-shell">
         <div id="map"></div>
         <div class="map-legend" aria-label="Hotspot score color legend">
           <strong>Hotspot Score</strong>
@@ -51,57 +51,18 @@
           <span><i class="legend-moderate"></i>Moderate</span>
           <span><i class="legend-high"></i>High</span>
           <span><i class="legend-critical"></i>Critical</span>
+          <div id="interventionLegend" hidden><span><i class="legend-tree"></i>Trees</span><span><i class="legend-roof"></i>Cool roofs</span><span><i class="legend-shade"></i>Shade</span></div>
         </div>
       </div>
-      <div class="ranking-card">
-        <div class="section-heading">
-          <h2>Bengaluru Wards Heat Overview</h2>
+<div class="map-top"><div id="mapSection" class="map-toolbar">
+        <div class="segmented" role="group" aria-label="Map view">
+          <button type="button" data-map-mode="before" aria-pressed="true">Before (Baseline)</button>
+          <button type="button" data-map-mode="after" aria-pressed="false">After (Simulated)</button>
+          <button type="button" data-map-mode="diff" aria-pressed="false">Diff View</button>
         </div>
-        <div id="wardTableWrap" class="table-wrap">
-          <table class="ranking-table">
-            <thead>
-              <tr>
-                <th>Ward</th>
-                <th>Hotspot Score</th>
-                <th>Local Temp</th>
-                <th>UHI Uplift</th>
-                <th>Primary Driver</th>
-                <th>Weather Status</th>
-              </tr>
-            </thead>
-            <tbody id="wardRankingBody">
-              <tr><td colspan="6" class="table-empty">Loading wards...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div class="card scenario-card">
-        <h2>Cooling Scenario Comparison</h2>
-        <p id="scenarioStatus" class="muted" role="status">No scenarios loaded.</p>
-        <div class="scenario-actions">
-          <button id="comparePresetsBtn" type="button" class="btn-secondary">Compare Presets</button>
-          <button id="pinScenarioBtn" type="button" class="btn-secondary">+ Pin Current Mix</button>
-        </div>
-        <div id="scenarioTableWrap" class="table-wrap">
-          <table class="scenario-table">
-            <thead>
-              <tr>
-                <th>Scenario</th>
-                <th>Mix (T/R/S)</th>
-                <th>Hotspot Score</th>
-                <th>Temperature</th>
-              </tr>
-            </thead>
-            <tbody id="scenarioTableBody">
-              <tr><td colspan="4" class="table-empty">Compare preset or pinned interventions.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <aside class="inspector-panel">
-      <div class="card">
+      </div><div id="diffStrip" class="diff-strip" aria-live="polite" hidden></div></div>
+</main>
+<section id="inspectorPanel" class="drawer" aria-label="Inspector &amp; Simulator" hidden><header><strong>Inspector &amp; Simulator</strong><button type="button" class="drawer-close" aria-label="Close Inspector &amp; Simulator">×</button></header><div class="card">
         <label for="zoneSelect"><strong>Select Zone</strong></label>
         <select id="zoneSelect"></select>
         <p id="zoneSummary" class="muted"></p>
@@ -124,32 +85,26 @@
             <strong id="sensitiveCount">--</strong>
           </div>
         </div>
-      </div>
-
-      <div class="card">
-        <h2>Hotspot Cause Breakdown</h2>
-        <p class="muted" id="primaryCause">Primary driver: --</p>
-        <ul class="cause-list">
-          <li><span>Building Mass</span><strong id="causeBuilding">--%</strong></li>
-          <li><span>Road &amp; Asphalt</span><strong id="causeRoad">--%</strong></li>
-          <li><span>Green Deficit</span><strong id="causeGreen">--%</strong></li>
-        </ul>
-        <div id="driverBreakdown" class="driver-list" aria-label="Heat driver breakdown"></div>
-      </div>
-
-      <div class="card">
+      </div><div id="simulatorSection" class="card">
         <h2>Cooling Intervention Simulator</h2>
-        <div class="slider-group">
-          <label for="treeSlider">Tree Cover (+%) — <span id="treeVal">0</span>%</label>
-          <input id="treeSlider" type="range" min="0" max="100" step="5" value="0" />
+        <div id="siteBanner" class="site-banner" hidden>
+          <span id="siteBannerText"></span>
+          <button id="wardWideBtn" type="button" class="btn-secondary">Reset to Ward-Wide</button>
         </div>
         <div class="slider-group">
-          <label for="roofSlider">Cool Roofs (%) — <span id="roofVal">0</span>%</label>
-<input id="roofSlider" type="range" min="0" max="100" step="5" value="0" />
+          <label for="treeSlider">Tree Cover (+%): <span id="treeVal">0%</span>
+            <span id="treeCap" class="cap-badge" hidden>Cap Reached</span></label>
+          <input id="treeSlider" type="range" min="0" max="100" step="1" value="0" />
         </div>
         <div class="slider-group">
-          <label for="shadeSlider">Shade Structures (%) — <span id="shadeVal">0</span>%</label>
-          <input id="shadeSlider" type="range" min="0" max="100" step="5" value="0" />
+          <label for="roofSlider">Cool Roofs (%): <span id="roofVal">0%</span>
+            <span id="roofCap" class="cap-badge" hidden>Cap Reached</span></label>
+          <input id="roofSlider" type="range" min="0" max="100" step="1" value="0" />
+        </div>
+        <div class="slider-group">
+          <label for="shadeSlider">Shade Structures (%): <span id="shadeVal">0%</span>
+            <span id="shadeCap" class="cap-badge" hidden>Cap Reached</span></label>
+          <input id="shadeSlider" type="range" min="0" max="100" step="1" value="0" />
         </div>
         <button id="resetBtn" type="button" class="btn-secondary">Reset Sliders</button>
 
@@ -167,14 +122,98 @@
         </div>
 
         <div class="impact-summary">
-          <p>Temperature Drop: <strong id="tempDrop">-0.00°C</strong></p>
+          <p>Temperature Drop: <strong id="tempDrop">0°C</strong></p>
           <p>Est. Electricity Savings: <strong id="elecSavings">0.0%</strong></p>
         </div>
-      </div>
-
-    </aside>
-  </main>
-
+      </div></section>
+<section id="causePanel" class="drawer" aria-label="Cause Breakdown" hidden><header><strong>Cause Breakdown</strong><button type="button" class="drawer-close" aria-label="Close Cause Breakdown">×</button></header><div id="causeSection" class="card">
+        <h2>Hotspot Cause Breakdown</h2>
+        <p class="muted" id="primaryCause">Primary driver: --</p>
+        <p id="siteExplain" class="site-explain" hidden></p>
+        <ul class="cause-list">
+          <li data-cause="building_mass_pct"><span>Building Mass</span><strong id="causeBuilding">--%</strong></li>
+          <li data-cause="road_asphalt_pct"><span>Road &amp; Asphalt</span><strong id="causeRoad">--%</strong></li>
+          <li data-cause="green_deficit_pct"><span>Green Deficit</span><strong id="causeGreen">--%</strong></li>
+        </ul>
+        <div id="driverBreakdown" class="driver-list" aria-label="Heat driver breakdown"></div>
+      </div></section>
+<section id="overviewPanel" class="drawer" aria-label="Ward Overview" hidden><header><strong>Ward Overview</strong><button type="button" class="drawer-close" aria-label="Close Ward Overview">×</button></header><div id="overviewSection" class="ranking-card">
+        <div class="section-heading">
+          <h2>Bengaluru Wards Heat Overview</h2>
+        </div>
+        <div id="wardTableWrap" class="table-wrap">
+          <table class="ranking-table">
+            <thead>
+              <tr>
+                <th>Ward</th>
+                <th>Hotspot Score</th>
+                <th>Local Temp</th>
+                <th>UHI Uplift</th>
+                <th>Primary Driver</th>
+                <th>Weather Status</th>
+              </tr>
+            </thead>
+            <tbody id="wardRankingBody">
+              <tr><td colspan="6" class="table-empty">Loading wards...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div></section>
+<section id="scenarioPanel" class="drawer" aria-label="Scenario Compare" hidden><header><strong>Scenario Compare</strong><button type="button" class="drawer-close" aria-label="Close Scenario Compare">×</button></header><div id="scenarioSection" class="card scenario-card">
+        <h2>Cooling Scenario Comparison</h2>
+        <p id="scenarioStatus" class="muted" role="status">No scenarios loaded.</p>
+        <div class="scenario-actions">
+          <button id="comparePresetsBtn" type="button" class="btn-secondary">Compare Presets</button>
+          <button id="pinScenarioBtn" type="button" class="btn-secondary">+ Pin Current Mix</button>
+        </div>
+        <div id="scenarioTableWrap" class="table-wrap">
+          <table class="scenario-table">
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th>Mix (T/R/S)</th>
+                <th>Hotspot Score</th>
+                <th>Temperature</th>
+              </tr>
+            </thead>
+            <tbody id="scenarioTableBody">
+              <tr><td colspan="4" class="table-empty">Compare preset or pinned interventions.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div></section>
+<section id="placePanel" class="drawer" aria-label="Add Place" hidden><header><strong>Add Place</strong><button type="button" class="drawer-close" aria-label="Close Add Place">×</button></header><div class="card"><form id="placeForm">
+<label for="placeUrl">Google Maps link</label>
+<input id="placeUrl" type="url" required placeholder="Paste Google Maps link (e.g. https://maps.google.com/...)">
+<label for="placeName">Place name (optional)</label>
+<input id="placeName" type="text">
+<button id="analyzeBtn" class="btn-secondary">Analyze Area</button></form>
+<p id="placeStatus" role="status"></p>
+<a class="gmaps-link" target="_blank" rel="noopener noreferrer">📍 Open ward in Google Maps</a></div></section>
+<section id="quickMenu" class="drawer" aria-label="Weather" hidden><header><strong>Weather</strong><button type="button" class="drawer-close" aria-label="Close Weather">×</button></header><div class="card"><button id="quickRefreshBtn" type="button" class="btn-secondary">Refresh Live Data</button>
+<button id="quickToggleBtn" type="button" class="btn-secondary">Toggle Before/After Map View</button></div></section>
+<nav class="dock" aria-label="Map tools">
+<button type="button" class="dock-btn" data-panel="inspectorPanel" aria-controls="inspectorPanel" aria-expanded="false"><span aria-hidden="true">🎛️</span>Inspector &amp; Simulator</button>
+<button type="button" class="dock-btn" data-panel="causePanel" aria-controls="causePanel" aria-expanded="false"><span aria-hidden="true">🔥</span>Cause Breakdown</button>
+<button type="button" class="dock-btn" data-panel="overviewPanel" aria-controls="overviewPanel" aria-expanded="false"><span aria-hidden="true">📋</span>Ward Overview</button>
+<button type="button" class="dock-btn" data-panel="scenarioPanel" aria-controls="scenarioPanel" aria-expanded="false"><span aria-hidden="true">⚖️</span>Scenario Compare</button>
+<button type="button" class="dock-btn" data-panel="placePanel" aria-controls="placePanel" aria-expanded="false"><span aria-hidden="true">➕</span>Add Place (Google Maps)</button>
+<div id="weatherWidget" class="weather-widget weather-unknown"><button id="weatherBtn" type="button" class="weather-button" data-panel="quickMenu" aria-expanded="false" aria-controls="quickMenu">
+      <svg class="weather-icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <g class="wx-sun">
+          <circle cx="24" cy="24" r="9" />
+          <path d="M24 5v6M24 37v6M5 24h6M37 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4" />
+        </g>
+        <path class="wx-cloud" d="M14 39h21a7 7 0 0 0 0-14 11 11 0 0 0-21-1 7.5 7.5 0 0 0 0 15z" />
+        <path class="wx-wind" d="M6 20h24a5 5 0 1 0-5-5M6 28h32a5 5 0 1 1-5 5M6 36h14" />
+      </svg>
+      <span class="weather-copy">
+        <strong id="weatherTemp">--°C</strong>
+        <span id="weatherPlace">No ward</span>
+        <span id="weatherCondition" class="weather-condition">Waiting for data</span>
+      </span>
+    </button></div>
+</nav>
   <script
     src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     crossorigin=""

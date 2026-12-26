@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+import http.client
+import socket
+import json
 import os
+import re
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
@@ -8,7 +16,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from backend.database import get_all_zones, init_db, resolve_db_path, resolve_seed_path, resolve_ttl_seconds
-from backend.scoring import compare_scenarios, load_zones, score_zone, simulate_cooling
+from backend.scoring import (
+    _resolve_feasibility_caps,
+    compare_scenarios,
+    load_zones,
+    normalize_zone,
+    score_zone,
+    simulate_cooling,
+)
 
 app = FastAPI(
     title="Urban Heat Intelligence & Cooling Solutions API",
@@ -51,6 +66,169 @@ class CompareRequest(BaseModel):
     scenarios: list[ScenarioItem] = Field(default_factory=list)
 
 
+class ZoneFromLinkRequest(BaseModel):
+    url: str = Field(min_length=1)
+    name: str | None = None
+
+
+# In-memory only: cleared on restart and not shared between worker processes.
+_CUSTOM_ZONES: dict[str, dict] = {}
+
+_LINK_ERROR = "Could not extract valid coordinates from the provided Google Maps link."
+_GOOGLE_HOST = re.compile(r"^(?:(?:www|maps|consent)\.)?google\.(?:com|[a-z]{2}|com?\.[a-z]{2})$")
+_SHORT_HOSTS = {"maps.app.goo.gl", "goo.gl", "share.google"}
+_NUMBER = r"(-?\d+(?:\.\d+)?)"
+_PAIR = _NUMBER + r",[\s+]*" + _NUMBER
+_COORD_PATTERNS = (
+    re.compile(r"!3d" + _NUMBER + r"!4d" + _NUMBER),
+    re.compile(r"[?&](?:q|query|ll|center)=" + _PAIR),
+    re.compile(r"/maps/search/" + _PAIR),
+    re.compile(r"@" + _PAIR),
+    re.compile(r"^\s*" + _PAIR + r"\s*$"),
+)
+_PLACE_RE = re.compile(r"/maps/place/([^/@?]+)")
+
+
+def _is_maps_url(url: str) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    if host == "goo.gl":
+        return parts.path.startswith("/maps")
+    return host in _SHORT_HOSTS or bool(_GOOGLE_HOST.match(host))
+
+
+def _resolve_short_url_ipv4(url: str, max_hops: int = 5) -> str | None:
+    current = url
+    for _ in range(max_hops):
+        parts = urllib.parse.urlsplit(current)
+        host = parts.hostname
+        if not host:
+            return current
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        path = parts.path or "/"
+        if parts.query:
+            path += f"?{parts.query}"
+        try:
+            ipv4 = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+            conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+            conn = conn_cls(ipv4, port=port, timeout=6)
+            conn._http_vsn = 11
+            conn.request("HEAD", path, headers={"Host": host, "User-Agent": "Mozilla/5.0"})
+            resp = conn.getresponse()
+            loc = resp.getheader("Location")
+            conn.close()
+            if resp.status in (301, 302, 303, 307, 308) and loc:
+                current = urllib.parse.urljoin(current, loc)
+                if _match_coords(current):
+                    return current
+                continue
+            return current
+        except Exception:
+            return None
+    return current
+
+
+def _match_coords(text_blob: str) -> tuple[float, float] | None:
+    decoded = urllib.parse.unquote(text_blob)
+    for pattern in _COORD_PATTERNS:
+        match = pattern.search(decoded)
+        if match:
+            lat, lon = float(match.group(1)), float(match.group(2))
+            if -90 <= lat <= 90 and -180 <= lon <= 180:
+                return lat, lon
+    return None
+
+
+def _geocode_place_name(place_name: str) -> tuple[float, float] | None:
+    query = urllib.parse.urlencode({"q": place_name, "format": "json", "limit": 1})
+    req = urllib.request.Request(
+        f"https://nominatim.openstreetmap.org/search?{query}",
+        headers={"User-Agent": "HeatLensBLR/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            items = json.load(resp)
+        if items:
+            return float(items[0]["lat"]), float(items[0]["lon"])
+    except Exception:
+        return None
+    return None
+
+
+def _extract_lat_lon_from_maps_url(url: str) -> tuple[float, float]:
+    raw = url.strip()
+    coords = _match_coords(raw)
+    if coords is not None:
+        return coords
+
+    candidate_url = raw if "://" in raw else f"https://{raw}"
+    final_url = candidate_url
+    host = (urllib.parse.urlsplit(candidate_url).hostname or "").lower()
+
+    if _is_maps_url(candidate_url):
+        coords = _match_coords(candidate_url)
+        if coords is None and host in _SHORT_HOSTS:
+            resolved = _resolve_short_url_ipv4(candidate_url)
+            if resolved:
+                final_url = resolved
+                coords = _match_coords(final_url)
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Short link timed out on this network. Open it in your browser and paste the full Google Maps URL (with @lat,lon) or paste lat, lon directly.",
+                )
+
+    if coords is None:
+        place_match = _PLACE_RE.search(final_url) or _PLACE_RE.search(candidate_url)
+        if place_match:
+            place_name = urllib.parse.unquote_plus(place_match.group(1)).replace("+", " ")
+            coords = _geocode_place_name(place_name)
+
+    if coords is None or not (-90 <= coords[0] <= 90 and -180 <= coords[1] <= 180):
+        raise HTTPException(status_code=400, detail=_LINK_ERROR)
+    return coords
+
+
+def _fetch_custom_weather(lat: float, lon: float) -> tuple[dict, str]:
+    fields = {
+        "temperature_c": "temperature_2m",
+        "relative_humidity_pct": "relative_humidity_2m",
+        "shortwave_radiation_wm2": "shortwave_radiation",
+        "wind_speed_kmh": "wind_speed_10m",
+    }
+    query = urllib.parse.urlencode(
+        {"latitude": lat, "longitude": lon, "current": ",".join(fields.values())}
+    )
+    try:
+        with urllib.request.urlopen(f"https://api.open-meteo.com/v1/forecast?{query}", timeout=4) as response:
+            current = json.load(response)["current"]
+        return {key: float(current[source]) for key, source in fields.items()}, "custom-live"
+    except Exception:
+        fallback = {
+            "temperature_c": 32.5,
+            "relative_humidity_pct": 55.0,
+            "shortwave_radiation_wm2": 680.0,
+            "wind_speed_kmh": 9.5,
+        }
+        return fallback, "custom-fallback"
+
+
+def _estimate_urban_features(lat: float, lon: float) -> dict:
+    # Placeholder counts seeded by location; they are not measurements.
+    seed = hashlib.sha256(f"{lat:.4f},{lon:.4f}".encode()).digest()
+    return {
+        "buildings": 150 + int.from_bytes(seed[0:2], "big") % 450,
+        "roads": 40 + seed[2] % 110,
+        "green_spaces": 2 + seed[3] % 12,
+        "schools_hospitals": 1 + seed[4] % 6,
+    }
+
+
 def _db_settings() -> tuple[Path, Path, int, bool, object | None]:
     db_path = getattr(app.state, "db_path", resolve_db_path())
     seed_path = getattr(app.state, "seed_path", resolve_seed_path())
@@ -88,13 +266,15 @@ def _latest_timestamp(zones: list[dict]) -> str | None:
 
 def _resolve_zone(zone_id: str | None) -> dict:
     zones = _load_sqlite_zones(auto_refresh=False)
-    if not zones:
-        raise HTTPException(status_code=404, detail="No zones available.")
     if zone_id is None or zone_id.strip() == "":
+        if not zones:
+            raise HTTPException(status_code=404, detail="No zones available.")
         return zones[0]
     for zone in zones:
         if zone["zone_id"] == zone_id:
             return zone
+    if zone_id in _CUSTOM_ZONES:
+        return _CUSTOM_ZONES[zone_id]
     raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found.")
 
 
@@ -130,17 +310,19 @@ def _zone_center(zone: dict) -> tuple[float, float]:
 
 
 def _feasibility_caps(zone: dict) -> dict:
-    defaults = {"max_tree_pct": 35.0, "max_cool_roof_pct": 60.0, "max_shade_pct": 40.0}
-    return {
-        key: float(default if zone.get(key) is None else zone[key])
-        for key, default in defaults.items()
-    }
+    return _resolve_feasibility_caps(zone)
+
+
+def _scaled_caps(ward_caps: dict, tree: float, roof: float, shade: float) -> dict:
+    factors = {"max_tree_pct": tree, "max_cool_roof_pct": roof, "max_shade_pct": shade}
+    return {key: round(min(100.0, ward_caps[key] * factor), 1) for key, factor in factors.items()}
 
 
 def _candidate_sites(zone: dict) -> list[dict]:
     zone_id = zone["zone_id"]
     zone_name = zone.get("zone_name") or zone.get("name") or zone_id
     center_lat, center_lon = _zone_center(zone)
+    ward_caps = _feasibility_caps(zone)
     return [
         {
             "id": f"{zone_id}-cand-tree",
@@ -148,7 +330,7 @@ def _candidate_sites(zone: dict) -> list[dict]:
             "type": "tree_planting",
             "lat": round(center_lat + 0.002, 6),
             "lon": round(center_lon - 0.002, 6),
-            "feasibility_caps": {"max_tree_pct": 25.0, "max_cool_roof_pct": 10.0, "max_shade_pct": 15.0},
+            "feasibility_caps": _scaled_caps(ward_caps, 25 / 35, 10 / 60, 15 / 40),
         },
         {
             "id": f"{zone_id}-cand-roof",
@@ -156,7 +338,7 @@ def _candidate_sites(zone: dict) -> list[dict]:
             "type": "cool_roof",
             "lat": round(center_lat - 0.0015, 6),
             "lon": round(center_lon + 0.002, 6),
-            "feasibility_caps": {"max_tree_pct": 10.0, "max_cool_roof_pct": 55.0, "max_shade_pct": 15.0},
+            "feasibility_caps": _scaled_caps(ward_caps, 10 / 35, 55 / 60, 15 / 40),
         },
         {
             "id": f"{zone_id}-cand-shade",
@@ -164,7 +346,7 @@ def _candidate_sites(zone: dict) -> list[dict]:
             "type": "shade_structure",
             "lat": round(center_lat + 0.001, 6),
             "lon": round(center_lon + 0.0015, 6),
-            "feasibility_caps": {"max_tree_pct": 15.0, "max_cool_roof_pct": 15.0, "max_shade_pct": 35.0},
+            "feasibility_caps": _scaled_caps(ward_caps, 15 / 35, 15 / 60, 35 / 40),
         },
     ]
 
@@ -265,6 +447,36 @@ def refresh_zones() -> dict:
 @app.post("/zones/refresh")
 def refresh_zones_alias() -> dict:
     return _refresh_zones()
+
+
+@app.post("/zones/from-link")
+def post_zone_from_link(payload: ZoneFromLinkRequest) -> dict:
+    lat, lon = _extract_lat_lon_from_maps_url(payload.url)
+    weather, cache_status = _fetch_custom_weather(lat, lon)
+    name = (payload.name or "").strip() or f"Custom Location ({lat:.4f}, {lon:.4f})"
+    zone = normalize_zone(
+        {
+            "zone_name": name,
+            "bbox": {
+                "south": max(-90.0, lat - 0.0075),
+                "west": max(-180.0, lon - 0.0075),
+                "north": min(90.0, lat + 0.0075),
+                "east": min(180.0, lon + 0.0075),
+            },
+            "baseline_weather": weather,
+            "urban_features": _estimate_urban_features(lat, lon),
+            "data_sources": {
+                "weather": "open-meteo" if cache_status == "custom-live" else "default-baseline",
+                "urban_features": "estimated-fallback",
+                "cache_status": cache_status,
+                "last_updated_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        }
+    )
+    zone["zone_id"] = "custom-" + hashlib.sha256(f"{lat:.6f},{lon:.6f}".encode()).hexdigest()[:12]
+    detail = _zone_detail(zone)
+    _CUSTOM_ZONES[detail["zone_id"]] = detail
+    return detail
 
 
 @app.get("/zones/{zone_id}")
